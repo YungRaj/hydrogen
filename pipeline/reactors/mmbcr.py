@@ -9,9 +9,11 @@ import numpy as np
 
 from pipeline.data_models.reactors import H2C2SelectivityRateMetrics, ReactorResult
 from pipeline.reactors.carbon_accounting import (
+    C2_PRODUCT_SPLIT,
     compute_h2_c2_selectivity_and_rates,
     load_gas_and_surface,
     local_tp_x_eq,
+    primary_feed_species,
     set_gas_from_feedstock_conversion,
     species_x,
     tabulated_x_eq,
@@ -59,7 +61,8 @@ def simulate_mmbcr(
     logger.info(f"Simulating MMBCR: {config.catalyst_name} at {config.T_inlet_K} K")
     gas, graphite, surf = load_gas_and_surface(config)
     gas.TPX = config.T_inlet_K, config.P_inlet_Pa, config.inlet_composition
-    x_feed_initial = species_x(gas, 'CH4') or 0.95
+    feed_species = primary_feed_species(gas)
+    x_feed_initial = species_x(gas, feed_species) or 0.95
     x_ar_feed = species_x(gas, 'Ar')
     if x_ar_feed <= 0:
         x_ar_feed = max(0.0, 1.0 - x_feed_initial)
@@ -67,7 +70,7 @@ def simulate_mmbcr(
     tau_total = hydro['residence_time_s']
     tau_stage = tau_total / config.n_cstr_stages
     sv_ratio = hydro['interfacial_sv_ratio_1_m']  # bubble S/V (m² interface / m³ gas)
-    x_eq = tabulated_x_eq(config.T_inlet_K)
+    x_eq_top = local_tp_x_eq(config.T_inlet_K, config.P_inlet_Pa, x_feed_initial)
     k_if = mmbcr_interfacial_k_m_s(
         config.catalyst_E_act_eV, config.T_inlet_K, config.mmbcr_interfacial_k0_m_s
     )
@@ -109,10 +112,7 @@ def simulate_mmbcr(
             * max(0.0, 1.0 - eps_g)
             * max(0.0, float(config.column_height_m) - z_mid)
         )
-        x_eq_local = min(
-            x_eq,
-            local_tp_x_eq(config.T_inlet_K, p_stage, x_feed_initial),
-        )
+        x_eq_local = local_tp_x_eq(config.T_inlet_K, p_stage, x_feed_initial)
         # Account for gas molar expansion (1 + y_feed,0 * X) from CH4 -> 2 H2 and
         # hydrostatic decompression (P_bottom / P(z), guarded by a 10 kPa = 0.1 bar
         # floor), which accelerates bubbles and reduces local stage residence time.
@@ -123,7 +123,7 @@ def simulate_mmbcr(
         # First-order approach to local melt/gas equilibrium; C floats out of the bubble.
         if conv < x_eq_local:
             conv = x_eq_local - (x_eq_local - conv) * float(np.exp(-da_stage_local))
-        conv = float(min(conv, x_eq))
+        conv = float(min(conv, x_eq_top))
         carbon_removed_coverage += max(0.0, conv - conversion_profile[-1]) * x_feed_initial
         set_gas_from_feedstock_conversion(
             gas, config.T_inlet_K, p_stage, x_feed_initial, x_ar_feed, conv
@@ -156,12 +156,12 @@ def simulate_mmbcr(
     else:
         f_c2_branch = 0.0
 
-    # Partition C2 carbon among C2H4 (60%), C2H6 (25%), and C2H2 (15%) at bubble exit
+    # Partition C2 carbon using shared C2_PRODUCT_SPLIT at bubble exit
     dn_feed_converted: float = x_feed_initial * final_conv
     n_c2_total: float = 0.5 * dn_feed_converted * f_c2_branch
-    n_c2h6: float = 0.25 * n_c2_total
-    n_c2h4: float = 0.60 * n_c2_total
-    n_c2h2: float = 0.15 * n_c2_total
+    n_c2h6: float = C2_PRODUCT_SPLIT['C2H6'] * n_c2_total
+    n_c2h4: float = C2_PRODUCT_SPLIT['C2H4'] * n_c2_total
+    n_c2h2: float = C2_PRODUCT_SPLIT['C2H2'] * n_c2_total
     n_feed_out: float = x_feed_initial * (1.0 - final_conv)
     n_h2_out: float = max(
         0.0,
@@ -218,10 +218,8 @@ def simulate_mmbcr(
         'exit_T_K': float(gas.T),
         'exit_theta_C': 0.0,
         'carbon_removed_coverage_proxy': float(carbon_removed_coverage),
-        'X_eq_table': float(x_eq),
-        'X_eq_local_tp': float(
-            local_tp_x_eq(config.T_inlet_K, config.P_inlet_Pa, x_feed_initial)
-        ),
+        'X_eq_table': float(tabulated_x_eq(config.T_inlet_K)),
+        'X_eq_local_tp': float(x_eq_top),
         'mmbcr_k_if_m_s': float(k_if),
         'mmbcr_flotation_eta': float(eta_float),
         'mmbcr_Da': float(k_if * sv_ratio * tau_total * eta_float),

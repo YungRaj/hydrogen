@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Callable, Iterator, Mapping, MutableMapping
+import logging
 from pathlib import Path
 from typing import Any, cast
 
 from pipeline.data_models.quantum import DFTResult
 from pipeline.data_models.stages import DFTProducts, DFTState
 from pipeline.stages.contracts import StageOutcome
+
+logger = logging.getLogger(__name__)
 
 
 def _indexed_rows(candidates: Any) -> Iterator[tuple[Any, Any]]:
@@ -163,8 +166,10 @@ def run_dft_stage(
                             if bool(result.get('converged'))
                             else 'mlip_neb_complete',
                         )
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.warning(
+                            'MLIP-NEB enrichment failed for %s: %s', cid, exc
+                        )
                 if persist_campaign_dft_dir is not None:
                     out_dir = Path(persist_campaign_dft_dir)
                     out_dir.mkdir(parents=True, exist_ok=True)

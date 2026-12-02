@@ -233,6 +233,11 @@ def evaluate_orr_candidate(genome: tuple, calc, e_h2o: float, e_h2: float) -> di
         slab_o.calc = calc
         if not require_relaxation(result, slab_o, 'o', budget.fmax_eV_A, budget.steps):
             return result
+        valid_o_geom, o_geom_reason = _adsorbate_geometry_valid(slab_o, len(structure), 'o')
+        if not valid_o_geom:
+            result.update({'candidate_disposition': 'validation_required', 'error': o_geom_reason,
+                           'needs_dft_validation': True})
+            return result
         e_o = slab_o.get_potential_energy()
         # ΔG_O* = E(slab+O) - E(slab) - (E(H2O) - E(H2)) + ZPE + TS
         dG_O = (

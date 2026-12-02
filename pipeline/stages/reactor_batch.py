@@ -221,8 +221,40 @@ def run_reactor_batch_stage(
         )
         tea_conv = champ_conv if champ_conv is not None else headline_conv
         if tea_conv is not None and float(tea_conv) > 0.0:
+            champ_cat = scorecard.get('candidate_champion_catalyst')
+            champ_row = cast(
+                dict[str, Any],
+                max(
+                    (
+                        r
+                        for r in results
+                        if (champ_cat is None or r.get('catalyst_name') == champ_cat)
+                    ),
+                    key=lambda r: float(r.get('CH4_conversion') or 0.0),
+                    default={},
+                ),
+            )
+            raw_t_k = champ_row.get('T_K')
+            raw_sc = champ_row.get('solid_C_selectivity')
+            raw_h2_sel = champ_row.get('H2_selectivity')
             tea_res = cast(
-                dict[str, Any], estimate_hydrogen_cost(float(tea_conv), 'base')
+                dict[str, Any],
+                estimate_hydrogen_cost(
+                    float(tea_conv),
+                    'base',
+                    temperature_K=(
+                        float(raw_t_k) if isinstance(raw_t_k, (int, float)) else None
+                    ),
+                    solid_c_selectivity=(
+                        float(raw_sc) if isinstance(raw_sc, (int, float)) else 1.0
+                    ),
+                    h2_selectivity=(
+                        float(raw_h2_sel)
+                        if isinstance(raw_h2_sel, (int, float))
+                        else 1.0
+                    ),
+                    feedstock=str(champ_row.get('feedstock') or 'CH4'),
+                ),
             )
             state['best_h2_cost_usd_kg'] = float(tea_res['h2_cost_usd_kg'])
     elif results:

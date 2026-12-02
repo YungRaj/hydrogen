@@ -778,6 +778,9 @@ def build_multipathway_champion_scorecard(
             cal_eta_out = None
 
         x_cal = 1.0 - math.exp(-da_cal)
+        raw_x_eq = rec.get('X_eq_local_tp') or rec.get('X_eq_table')
+        if isinstance(raw_x_eq, (int, float)) and 0.0 < float(raw_x_eq) <= 1.0:
+            x_cal = min(x_cal, float(raw_x_eq))
         return {
             'material_class': mat_cls,
             'dft_barrier_shift_eV': round(effective_barrier_shift_ev, 4),

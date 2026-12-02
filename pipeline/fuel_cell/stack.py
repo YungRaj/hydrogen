@@ -380,13 +380,11 @@ def couple_reactor_to_pemfc_stack(
     c2h4_rej: float = min(max(float(psa_c2h4_rejection), 0.90), 0.99999)
     h2_rec: float = min(max(float(psa_h2_recovery), 0.50), 0.99)
 
-    post_psa_co_ppm: float = min((co_to_h2_raw * (1.0 - co_rej) / h2_rec) * 1e6, 50.0)
-    post_psa_c2h4_ppm: float = min(
-        (c2h4_to_h2_raw * (1.0 - c2h4_rej) / h2_rec) * 1e6, 100.0
-    )
+    post_psa_co_ppm: float = (co_to_h2_raw * (1.0 - co_rej) / h2_rec) * 1e6
+    post_psa_c2h4_ppm: float = (c2h4_to_h2_raw * (1.0 - c2h4_rej) / h2_rec) * 1e6
     # Baseline N2/Ar/CH4 trace slip (~30 ppm for ISO 14687 Grade D H2 = 99.997%) plus CO and C2H4 slip
     post_psa_h2_purity: float = min(
-        max(1.0 - 30e-6 - (post_psa_co_ppm + post_psa_c2h4_ppm) * 1e-6, 0.990),
+        max(1.0 - 30e-6 - (post_psa_co_ppm + post_psa_c2h4_ppm) * 1e-6, 0.05),
         0.99999,
     )
     # Effective CO-equivalent poisoning on Pt anode (ethylene adsorbs competitively on Pt with ~0.15x CO strength)
@@ -440,6 +438,7 @@ def couple_reactor_to_pemfc_stack(
         x_pass,
         temperature_K=t_k,
         solid_c_selectivity=solid_c_sel,
+        h2_selectivity=h2_sel,
         specific_energy_kwh_kg_h2=spec_e,
         feedstock=spec.formula,
     )
@@ -488,10 +487,10 @@ def couple_reactor_to_pemfc_stack(
     # H2 transfer price into the PEMFC is floored at $0.01/kg H2 (compression/handling floor)
     # when co-product solid carbon revenue makes net plant LCOH negative.
     stack_capex_usd_kwh_e: float = float(stack_res['cost_per_kW']) / (40000.0 * 0.85)
-    lcoe_fuel_base: float = max(lcoh_base, 0.01) / max(
+    lcoe_fuel_base: float = (max(lcoh_base, 0.01) / max(h2_rec, 0.5)) / max(
         LHV_H2_KWH_PER_KG * stack_sys_eff, 1e-6
     )
-    lcoe_fuel_opt: float = max(lcoh_opt, 0.01) / max(
+    lcoe_fuel_opt: float = (max(lcoh_opt, 0.01) / max(h2_rec, 0.5)) / max(
         LHV_H2_KWH_PER_KG * stack_sys_eff, 1e-6
     )
 

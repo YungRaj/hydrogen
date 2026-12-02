@@ -951,6 +951,8 @@ def adapt_reactor_result_to_feedstock(
     # Populate both feedstock-general keys (`feedstock_*`) and synchronized
     # legacy `CH4_*` keys so downstream scorecard/TEA/reporting consumers work
     # seamlessly whether they inspect `feedstock_*` or `CH4_*`.
+    from pipeline.reactors.carbon_accounting import C2_PRODUCT_SPLIT
+
     out.update(
         {
             'feedstock_conversion': round(x_feed, 6),
@@ -971,9 +973,9 @@ def adapt_reactor_result_to_feedstock(
             'exit_x_CO': round(n_co_out / n_tot_out, 6),
             'exit_x_feedstock': exit_x_feed,
             'exit_x_CH4': exit_x_feed,
-            'exit_x_C2H6': round(0.20 * n_c2_tot / n_tot_out, 8),
-            'exit_x_C2H4': round(0.65 * n_c2_tot / n_tot_out, 8),
-            'exit_x_C2H2': round(0.15 * n_c2_tot / n_tot_out, 8),
+            'exit_x_C2H6': round(C2_PRODUCT_SPLIT['C2H6'] * n_c2_tot / n_tot_out, 8),
+            'exit_x_C2H4': round(C2_PRODUCT_SPLIT['C2H4'] * n_c2_tot / n_tot_out, 8),
+            'exit_x_C2H2': round(C2_PRODUCT_SPLIT['C2H2'] * n_c2_tot / n_tot_out, 8),
             'feedstock_conversion_rate_mol_m3_s': round(r_feed_mol_m3_s, 6),
             'ch4_conversion_rate_mol_m3_s': round(r_feed_mol_m3_s, 6),
             'h2_production_rate_mol_m3_s': round(r_h2_mol_m3_s, 6),

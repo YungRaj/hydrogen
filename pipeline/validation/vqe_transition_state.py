@@ -144,6 +144,8 @@ def run_vqe(
     max_iter: int = 3000,
     initial_theta: Optional[list] = None,
     target: str = 'nvidia',
+    *,
+    allow_mock: bool = False,
 ) -> VQEResult:
     """
     Run VQE using CUDA-Q with a hardware-efficient ansatz.
@@ -155,6 +157,7 @@ def run_vqe(
         max_iter: Maximum COBYLA iterations
         initial_theta: Initial variational parameters
         target: CUDA-Q target ('nvidia' for GPU, 'default' for CPU)
+        allow_mock: Allow synthetic mock fallback when CUDA-Q is unavailable (default ``False``)
 
     Returns: Dict with optimized energy, parameters, etc.
     """
@@ -167,6 +170,10 @@ def run_vqe(
         HAS_CUDAQ = False
 
     if not HAS_CUDAQ:
+        if not allow_mock:
+            raise RuntimeError(
+                'cudaq is not installed and allow_mock=False; cannot run VQE'
+            )
         return _mock_vqe_result(hamiltonian_terms, n_qubits)
 
     # Set target

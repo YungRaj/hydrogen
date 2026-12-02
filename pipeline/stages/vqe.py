@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import logging
 from pathlib import Path
 from typing import Any, cast
 
 from pipeline.data_models.quantum import VQEResult
 from pipeline.data_models.stages import VQEProducts, VQEState
 from pipeline.stages.contracts import StageOutcome
+
+logger = logging.getLogger(__name__)
 
 
 def _candidate_rows(candidates: Any, limit: int) -> list[Any]:
@@ -131,8 +134,10 @@ def run_vqe_stage(
                         parsed_genome,
                         output_dir=root / key,
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning(
+                        'FCIDUMP generation failed for %s: %s', key, exc
+                    )
         (ready if hamiltonian.is_file() else missing).append((key, hamiltonian))
     results: list[VQEResult] = [
         active_validator(

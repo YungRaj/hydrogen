@@ -251,7 +251,7 @@ def _executive_summary(
         f"| Pareto front size | {p1.get('pareto_size', 'N/A')} |",
         _metric_row('Best eligible screening barrier', p1.get('best_E_act'), '.3f', ' eV'),
         f"| Best coking resistance | {p1.get('best_coking', 'N/A')} |",
-        f"| Reactor simulations | {p2.get('catalysts_simulated', 'N/A')} |",
+        f"| Reactor simulations | {p2.get('catalysts_simulated', p2.get('n_simulations', 'N/A'))} |",
     ]
     solids_x = _scorecard_value(p2, 'best_conversion', 'headline_solids_conversion')
     raw_sc = p2.get('solids_scorecard')
@@ -470,12 +470,16 @@ SOLIDS_TABLE_TAIL = "| T (K) | Single-pass X | H₂ Selectivity | H₂ Yield | r
 def _solids_columns(record: Mapping[str, object], conversion: object) -> str:
     raw_x = float(conversion) if isinstance(conversion, (int, float)) else 0.0
     raw_sel = record.get('H2_selectivity')
-    sel_val = float(raw_sel) if isinstance(raw_sel, (int, float)) and raw_sel > 0 else 1.0
+    sel_val = float(raw_sel) if isinstance(raw_sel, (int, float)) and raw_sel >= 0 else None
     raw_y = record.get('H2_yield')
-    y_val = float(raw_y) if isinstance(raw_y, (int, float)) else (raw_x * sel_val)
+    y_val = (
+        float(raw_y)
+        if isinstance(raw_y, (int, float))
+        else (raw_x * sel_val if sel_val is not None else None)
+    )
     return (f"{_report_number(conversion, '.2%')} | "
-            f"{_report_number(sel_val, '.2%')} | "
-            f"{_report_number(y_val, '.2%')} | "
+            f"{_report_number(sel_val, '.2%', '—')} | "
+            f"{_report_number(y_val, '.2%', '—')} | "
             f"{_report_number(record.get('h2_production_rate_mol_m3_s'), '.2f', '—')} | "
             f"{_report_number(record.get('active_sv_1_m'), '.0f', '—')} | "
             f"{_report_number(record.get('WHSV_h-1'), '.0f', '—')} | "
@@ -661,14 +665,18 @@ def _reactor_section(
             cat_label = _catalyst_label(res.get('catalyst_name', '?'), res)
             x_val = float(single_pass_x(res))
             raw_sel = res.get('H2_selectivity')
-            sel_val = float(raw_sel) if isinstance(raw_sel, (int, float)) and raw_sel > 0 else 1.0
+            sel_val = float(raw_sel) if isinstance(raw_sel, (int, float)) and raw_sel >= 0 else None
             raw_y = res.get('H2_yield')
-            y_val = float(raw_y) if isinstance(raw_y, (int, float)) else (x_val * sel_val)
+            y_val = (
+                float(raw_y)
+                if isinstance(raw_y, (int, float))
+                else (x_val * sel_val if sel_val is not None else None)
+            )
             lines.append(
                 f"| {cat_label} | {res.get('reactor_type', '?')} | "
                 f"{res.get('T_K', '?')} | {_report_number(x_val, '.2%')} | "
-                f"{_report_number(sel_val, '.2%')} | "
-                f"{_report_number(y_val, '.2%')} | "
+                f"{_report_number(sel_val, '.2%', '—')} | "
+                f"{_report_number(y_val, '.2%', '—')} | "
                 f"{_report_number(res.get('h2_production_rate_mol_m3_s'), '.2f', '—')} | "
                 f"{res.get('reactor_evidence_tier', 'N/A')} |"
             )
@@ -800,7 +808,7 @@ def _dft_section(dft: Sequence[Mapping[str, object]]) -> list[str]:
                         f"{_report_number(s_row.get('slab_reaction_energy_eV'), '+.4f')} | "
                         f"{_report_number(s_row.get('slab_dft_barrier_eV'), '.4f')} | "
                         f"{_report_number(s_row.get('slab_c_adsorption_eV'), '+.4f')} | "
-                        f"{s_row.get('converged', True)} |"
+                        f"{s_row.get('converged', False)} |"
                     )
                 lines.append("")
 
@@ -827,7 +835,7 @@ def _dft_section(dft: Sequence[Mapping[str, object]]) -> list[str]:
                         f"{_report_number(n_row.get('h2_desorption_eV'), '.3f')} | "
                         f"{_report_number(n_row.get('carbon_transfer_eV'), '.3f')} | "
                         f"{_report_number(n_row.get('carbon_encapsulation_eV'), '.3f')} | "
-                        f"{n_row.get('mlip_neb_steps_converged', 7)}/7 |"
+                        f"{n_row.get('mlip_neb_steps_converged', 0)}/7 |"
                     )
                 lines.append("")
 

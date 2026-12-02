@@ -280,17 +280,19 @@ def simulate_fluidized_bed(
         f"exit_theta_C={float(exit_theta_c or 0.0):.3f}"
     )
 
+    total_holdup = FLUIDIZED_EMULSION_VOIDAGE * (1.0 - delta) + delta
+    tau_total_s = float(config.bed_height_m) * total_holdup / max(float(u0), 1e-6)
     h2_c2_metrics: H2C2SelectivityRateMetrics = compute_h2_c2_selectivity_and_rates(
         gas,
         feed_initial=feed_initial,
         ar_initial=ar_initial,
         final_conv=float(final_conv),
-        tau_s=tau_emulsion,
+        tau_s=tau_total_s,
         P_inlet_Pa=config.P_inlet_Pa,
         T_inlet_K=config.T_inlet_K,
         active_sv_1_m=sv_ratio * (1.0 - delta),
         site_density_mol_cm2=float(config.site_density_mol_cm2),
-        bed_porosity_or_holdup=FLUIDIZED_EMULSION_VOIDAGE * (1.0 - delta) + delta,
+        bed_porosity_or_holdup=total_holdup,
         feed_species=feed_species,
     )
 

@@ -65,6 +65,7 @@ def estimate_hydrogen_cost(
     psa_feedstock_recovery: float = PSA_FEEDSTOCK_RECOVERY,
     temperature_K: float | None = None,
     solid_c_selectivity: float = 1.0,
+    h2_selectivity: float = 1.0,
     specific_energy_kwh_kg_h2: float | None = None,
     feedstock: FeedstockName | str = 'CH4',
 ) -> TEAScenarioEstimate:
@@ -90,6 +91,7 @@ def estimate_hydrogen_cost(
         psa_feedstock_recovery: PSA unreacted feedstock recovery fraction in [0, 1).
         temperature_K: Optional reactor operating temperature in kelvin.
         solid_c_selectivity: Fraction of converted carbon captured as solid carbon in [0, 1].
+        h2_selectivity: Fraction of converted H atoms recovered as H2 in [0.05, 1].
         specific_energy_kwh_kg_h2: Optional pathway-specific energy input in kWh/kg H2.
         feedstock: Hydrocarbon or biomass feedstock formula or alias (strict default ``'CH4'``).
 
@@ -114,9 +116,14 @@ def estimate_hydrogen_cost(
     conv_val: float = float(conversion)
     r_psa: float = min(max(float(psa_feedstock_recovery), 0.0), 0.999)
     s_c: float = min(max(float(solid_c_selectivity), 0.0), 1.0)
+    s_h2: float = min(max(float(h2_selectivity), 0.05), 1.0)
+    h2_yield_scale: float = 1.0 / s_h2
     recycle_ratio: float = (1.0 - conv_val) / conv_val
     net_feedstock_utilization: float = conv_val / max(
         1.0 - r_psa * (1.0 - conv_val), 1e-6
+    )
+    dh_min_kwh_kg_h2: float = max(
+        0.0, (float(spec.dh_rxn_298_kJ_mol_h2) / 2.016e-3) / 3600.0
     )
     base_energy: float = assumptions.base_energy_kwh_kg_h2
     dh_per_h2_ratio: float
@@ -148,20 +155,20 @@ def estimate_hydrogen_cost(
             1073.15 - 298.15
         )
         thermal_scale: float = 0.65 * dh_per_h2_ratio + 0.35 * sensible_ratio
-        base_energy = base_energy * max(thermal_scale, 0.5)
+        base_energy = max(base_energy * max(thermal_scale, 0.5), dh_min_kwh_kg_h2)
     elif spec.formula != DEFAULT_FEEDSTOCK:
         # Even without explicit temperature_K, scale reaction-enthalpy share by ΔH°_298 per mol H2
         dh_per_h2_ratio = (
             spec.dh_rxn_298_kJ_mol_h2 / ch4_ref_spec.dh_rxn_298_kJ_mol_h2
         )
-        base_energy = base_energy * max(0.65 * dh_per_h2_ratio + 0.35, 0.5)
+        base_energy = max(base_energy * max(0.65 * dh_per_h2_ratio + 0.35, 0.5), dh_min_kwh_kg_h2)
 
     energy: float = base_energy * (
         1.0 + RECYCLE_ENERGY_FRACTION * recycle_ratio
-    )
+    ) * h2_yield_scale
     effective_capex: float = assumptions.capex_usd_kg_h2 * (
         1.0 + RECYCLE_CAPEX_SCALING * recycle_ratio
-    )
+    ) * h2_yield_scale
     mmbtu_feed_per_kg_h2: float
     price_mult: float
     c_mass_ratio: float
@@ -177,7 +184,7 @@ def estimate_hydrogen_cost(
     carbon_credit: float = assumptions.carbon_value_usd_kg_h2 * c_mass_ratio * s_c
     gross_cost: float = (
         (assumptions.natural_gas_usd_mmbtu * price_mult)
-        * mmbtu_feed_per_kg_h2
+        * (mmbtu_feed_per_kg_h2 * h2_yield_scale)
         / net_feedstock_utilization
         + energy * assumptions.electricity_usd_kwh
         + effective_capex
@@ -219,6 +226,7 @@ def estimate_scenario_range(
     *,
     temperature_K: float | None = None,
     solid_c_selectivity: float = 1.0,
+    h2_selectivity: float = 1.0,
     specific_energy_kwh_kg_h2: float | None = None,
     feedstock: FeedstockName | str = 'CH4',
 ) -> TEAScenarioRangeResult:
@@ -228,6 +236,7 @@ def estimate_scenario_range(
         conversion: Hydrocarbon conversion fraction used by the cost model.
         temperature_K: Optional reactor operating temperature in kelvin.
         solid_c_selectivity: Fraction of converted carbon captured as solid carbon in [0, 1].
+        h2_selectivity: Fraction of converted H atoms recovered as H2 in [0.05, 1].
         specific_energy_kwh_kg_h2: Optional pathway-specific energy input in kWh/kg H2.
         feedstock: Hydrocarbon feedstock formula or alias (strict default ``'CH4'``).
 
@@ -240,6 +249,7 @@ def estimate_scenario_range(
             name,
             temperature_K=temperature_K,
             solid_c_selectivity=solid_c_selectivity,
+            h2_selectivity=h2_selectivity,
             specific_energy_kwh_kg_h2=specific_energy_kwh_kg_h2,
             feedstock=feedstock,
         )

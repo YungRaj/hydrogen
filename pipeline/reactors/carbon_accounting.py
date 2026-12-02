@@ -599,6 +599,43 @@ def compute_off_site_carbon_metrics(
 _off_site_carbon_metrics = compute_off_site_carbon_metrics
 
 
+C2_PRODUCT_SPLIT: dict[str, float] = {
+    'C2H6': 0.20,
+    'C2H4': 0.65,
+    'C2H2': 0.15,
+}
+
+_FEED_H_STOICH: dict[str, tuple[float, float]] = {
+    'CH4': (4.0, 2.0),
+    'C2H6': (6.0, 3.0),
+    'C3H8': (8.0, 4.0),
+    'C3H6': (6.0, 3.0),
+}
+
+
+def _van_t_hoff_ch4_x_eq(t_k: float, p_pa: float, y_ch4_0: float) -> float:
+    """Extrapolate CH4 equilibrium conversion outside [773.15, 1400.0] K via van 't Hoff."""
+    import math
+
+    if t_k < 773.15:
+        t_ref, x_ref = 773.15, 0.385
+    else:
+        t_ref, x_ref = 1400.0, 0.993
+    kp_ref = 4.0 * (x_ref ** 2) / max(1.0 - (x_ref ** 2), 1e-15)
+    # Standard enthalpy ~74850 J/mol
+    ln_kp = math.log(max(kp_ref, 1e-30)) - (74850.0 / 8.314462618) * (
+        1.0 / max(t_k, 200.0) - 1.0 / t_ref
+    )
+    kp = math.exp(min(max(ln_kp, -60.0), 60.0))
+    r = kp * (100000.0 / max(float(p_pa), 1.0))
+    y0 = max(min(float(y_ch4_0), 1.0), 1e-6)
+    a = y0 * (4.0 + r)
+    b = r * (1.0 - y0)
+    disc = max(0.0, b * b + 4.0 * a * r)
+    x_eq = (-b + math.sqrt(disc)) / (2.0 * a)
+    return float(min(1.0, max(0.0, x_eq)))
+
+
 def h2_atom_balance_metric(
     feed_initial: float,
     final_conv: float,
@@ -606,6 +643,7 @@ def h2_atom_balance_metric(
     *,
     x_ar_feed: Optional[float] = None,
     x_ar_out: Optional[float] = None,
+    h_atoms_per_feed: float = 4.0,
 ) -> float:
     """Expansion-corrected H-atom balance ratio (2 * n_H2_out) / (4 * n_feed_converted).
 
@@ -620,6 +658,7 @@ def h2_atom_balance_metric(
         x_h2: Outlet H2 mole fraction.
         x_ar_feed: Optional inlet argon mole fraction for exact tracer scaling.
         x_ar_out: Optional outlet argon mole fraction for exact tracer scaling.
+        h_atoms_per_feed: Number of hydrogen atoms per converted feedstock molecule (default ``4.0`` for CH4).
 
     Returns:
         Clipped H-atom balance ratio in ``[0, 1]``.
@@ -636,7 +675,7 @@ def h2_atom_balance_metric(
         expansion = float(x_ar_feed) / float(x_ar_out)
     else:
         expansion = 1.0 + max(0.0, float(feed_initial)) * max(0.0, float(final_conv))
-    h_in_feed_converted: float = 4.0 * float(feed_initial) * float(final_conv)
+    h_in_feed_converted: float = float(h_atoms_per_feed) * float(feed_initial) * float(final_conv)
     h_in_h2_out: float = 2.0 * float(x_h2) * expansion
     return float(np.clip(h_in_h2_out / max(h_in_feed_converted, 1e-10), 0.0, 1.0))
 
@@ -737,9 +776,11 @@ def compute_h2_c2_selectivity_and_rates(
                 else (1.0 + y_feed_0 * conv)
             )
             n_c2_tot: float = 0.5 * y_feed_0 * conv * s_c2_void
-            x_c2h6 = (0.15 * n_c2_tot) / exp_cur
-            x_c2h4 = (0.75 * n_c2_tot) / exp_cur
-            x_c2h2 = (0.10 * n_c2_tot) / exp_cur
+            x_c2h6 = (C2_PRODUCT_SPLIT['C2H6'] * n_c2_tot) / exp_cur
+            x_c2h4 = (C2_PRODUCT_SPLIT['C2H4'] * n_c2_tot) / exp_cur
+            x_c2h2 = (C2_PRODUCT_SPLIT['C2H2'] * n_c2_tot) / exp_cur
+            # Maintain H-atom balance when post-hoc C2 species are added
+            x_h2 = max(0.0, x_h2 - (3.0 * x_c2h6 + 2.0 * x_c2h4 + 1.0 * x_c2h2))
     else:
         expansion_nom: float = 1.0 + y_feed_0 * conv
         x_h2 = (
@@ -782,10 +823,16 @@ def compute_h2_c2_selectivity_and_rates(
     else:
         c2_c_sel = float(np.clip(n_c_in_c2 / dn_feed_converted, 0.0, 1.0))
         solid_c_sel = float(np.clip(1.0 - c2_c_sel, 0.0, 1.0))
-        h_frac_c2: float = float(np.clip(n_h_in_c2 / (4.0 * dn_feed_converted), 0.0, 1.0))
+        h_atoms, _ = _FEED_H_STOICH.get(feed_species, (4.0, 2.0))
+        h_frac_c2: float = float(np.clip(n_h_in_c2 / (h_atoms * dn_feed_converted), 0.0, 1.0))
         h2_sel = float(np.clip(1.0 - h_frac_c2, 0.0, 1.0))
         h2_bal = h2_atom_balance_metric(
-            y_feed_0, conv, x_h2, x_ar_feed=y_ar_0, x_ar_out=x_ar
+            y_feed_0,
+            conv,
+            x_h2,
+            x_ar_feed=y_ar_0,
+            x_ar_out=x_ar,
+            h_atoms_per_feed=h_atoms,
         )
 
     h2_yield: float = float(conv * h2_sel)
@@ -890,15 +937,11 @@ def clamp_gas_to_equilibrium(
         return
     try:
         if feed_species == 'CH4':
-            x_eq_1bar = tabulated_x_eq(float(gas.T))
             p_pa = float(gas.P)
-            if p_pa > 105000.0:
-                x_eq = min(
-                    x_eq_1bar,
-                    local_tp_x_eq(float(gas.T), p_pa, x_feed_initial),
-                )
-            else:
-                x_eq = x_eq_1bar
+            try:
+                x_eq = local_tp_x_eq(float(gas.T), p_pa, x_feed_initial)
+            except ValueError:
+                x_eq = _van_t_hoff_ch4_x_eq(float(gas.T), p_pa, x_feed_initial)
         else:
             from pipeline.reactors.feedstocks import feedstock_equilibrium_conversion
 
@@ -920,10 +963,11 @@ def clamp_gas_to_equilibrium(
     n_vec = np.array(gas.X, dtype=float) * scale_to_feed
     i_feed = gas.species_index(feed_species)
     i_h2 = gas.species_index('H2')
+    _, h2_per_feed = _FEED_H_STOICH.get(feed_species, (4.0, 2.0))
     target_n_feed = float(x_feed_initial) * (1.0 - x_eq)
     delta_feed = max(0.0, target_n_feed - float(n_vec[i_feed]))
     n_vec[i_feed] = target_n_feed
-    n_vec[i_h2] = max(0.0, float(n_vec[i_h2]) - 2.0 * delta_feed)
+    n_vec[i_h2] = max(0.0, float(n_vec[i_h2]) - h2_per_feed * delta_feed)
     total = float(n_vec.sum())
     if total > 0.0:
         gas.TPX = float(gas.T), float(gas.P), n_vec / total

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import threading
 from typing import Any, Iterator
 
 from pipeline.screening import surface_screener
@@ -12,24 +13,34 @@ SUPPORTED_NANOPARTICLE_PROTOCOL = 'supported-nanoparticle-v1'
 # step/corner sites and prevent steric CH3* dissociation on initial placement.
 SUPPORTED_ADSORBATE_LIFTS_A = (0.8, 1.2, 1.6)
 _SUPPORTED_CLASSES = frozenset({'SupportedNanoparticle'})
+_THREAD_LIFT = threading.local()
+_ORIGINAL_SCREENING_SITE = surface_screener.screening_adsorption_site
+
+
+def _thread_safe_screening_site(
+    structure: Any, active: list[int], material: str, distance: float
+):
+    position, direction = _ORIGINAL_SCREENING_SITE(
+        structure, active, material, distance
+    )
+    lift_a = getattr(_THREAD_LIFT, 'lift_A', None)
+    if lift_a is not None and material in _SUPPORTED_CLASSES:
+        position = position + float(lift_a) * direction
+    return position, direction
+
+
+surface_screener.screening_adsorption_site = _thread_safe_screening_site
 
 
 @contextmanager
 def _lift_supported_adsorption_site(lift_A: float) -> Iterator[None]:
-    """Apply the supported-particle placement correction during evaluation."""
-    original = surface_screener.screening_adsorption_site
-
-    def corrected(structure: Any, active: list[int], material: str, distance: float):
-        position, direction = original(structure, active, material, distance)
-        if material in _SUPPORTED_CLASSES:
-            position = position + lift_A * direction
-        return position, direction
-
-    surface_screener.screening_adsorption_site = corrected
+    """Apply the supported-particle placement correction in a thread-local scope."""
+    prev = getattr(_THREAD_LIFT, 'lift_A', None)
+    _THREAD_LIFT.lift_A = float(lift_A)
     try:
         yield
     finally:
-        surface_screener.screening_adsorption_site = original
+        _THREAD_LIFT.lift_A = prev
 
 
 def evaluate_supported_nanoparticle(

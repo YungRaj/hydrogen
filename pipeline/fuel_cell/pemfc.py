@@ -231,7 +231,7 @@ def cathode_activation_loss(j: float, j0_cathode: float, tafel_slope_V: float) -
     if j <= 0 or j0_cathode <= 0:
         return 0.0
     b_natural = tafel_slope_V / np.log(10.0)  # convert V/decade → V for use with ln
-    return b_natural * np.log(max(j / j0_cathode, 1.0))
+    return float(b_natural * np.arcsinh(j / (2.0 * j0_cathode)))
 
 
 def anode_activation_loss(j: float, j0_anode: float, T_K: float) -> float:
@@ -265,25 +265,24 @@ def ohmic_loss(j: float, R_ohmic_ohm_cm2: float) -> float:
     return j * R_ohmic_ohm_cm2
 
 
-def mass_transport_loss(j: float, j_L: float) -> float:
+def mass_transport_loss(j: float, j_L: float, T_K: float = 353.15) -> float:
     """
         Concentration (mass-transport) overpotential.
-        η_conc = c * ln(1 - j/j_L)
+        η_conc = -c * ln(1 - j/j_L)
         where c ≈ RT/(4F) and j_L is the limiting current density.
 
     Args:
         j: J used by this operation.
         j_L: J l used by this operation.
+        T_K: Absolute temperature in kelvin.
 
     Returns:
         Computed `float` value in the units documented above.
     """
-    if j >= j_L * 0.99:
-        return 2.0  # effectively infinite loss
-    if j <= 0:
+    if j <= 0 or j_L <= 0:
         return 0.0
-    c = 0.03  # empirical constant (V)
-    return -c * np.log(max(1.0 - j / j_L, 0.01))
+    c = R_gas * max(float(T_K), 273.15) / (4.0 * F_const)
+    return float(-c * np.log(max(1.0 - j / j_L, 0.01)))
 
 
 def oxygen_transport_resistance_s_m(config: PEMFCConfig) -> float:
@@ -325,7 +324,7 @@ def compute_limiting_current(config: PEMFCConfig) -> float:
     Returns:
         Computed `float` value in the units documented above.
     """
-    # O₂ concentration at cathode inlet
+    # O₂ concentration at cathode inlet (total-pressure basis matching D_eff ∝ 1/P)
     x_O2 = 0.21  # mole fraction in air
     c_O2 = x_O2 * config.P_cathode_Pa / (R_gas * config.T_K)  # mol/m³
 
@@ -377,10 +376,16 @@ def simulate_pemfc(config: PEMFCConfig) -> PEMFCResult:
         or config.sulfur_ppb < 0
     ):
         raise ValueError('invalid hydrogen impurity specification')
+    loading_scale = (
+        config.cathode_loading_mg_cm2 / 0.4
+        if config.cathode_loading_mg_cm2 > 0.0
+        else 1.0
+    )
     j0_cathode = (
         1e-3
         * np.exp(-config.orr_overpotential_V / b_natural)
         * config.cathode_roughness_factor
+        * loading_scale
     )
 
     # Anode exchange current density
@@ -420,9 +425,9 @@ def simulate_pemfc(config: PEMFCConfig) -> PEMFCResult:
         eta_cathode = cathode_activation_loss(j, j0_cathode, tafel_slope)
         eta_anode = anode_activation_loss(j, j0_anode, config.T_K)
         eta_ohmic = ohmic_loss(j, R_total)
-        eta_mt = mass_transport_loss(j, j_L)
+        eta_mt = mass_transport_loss(j, j_L, config.T_K)
 
-        V = OCV - eta_cathode - eta_anode - eta_ohmic - eta_mt
+        V = OCV_wet - eta_cathode - eta_anode - eta_ohmic - eta_mt
         V = max(V, 0.0)
         V_array[i] = V
         P_array[i] = j * V

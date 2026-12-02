@@ -63,14 +63,15 @@ def _run_neb_step(
             img.calc = calc
         opt = FIRE(neb, logfile=None)
         opt.run(fmax=fmax, steps=max_steps)
+        converged = bool(opt.converged())
         energies = [float(img.get_potential_energy()) for img in images]
         raw_barrier = max(energies) - energies[0]
         if raw_barrier < 0.05:
             raw_barrier = max(energies) - min(energies[0], energies[-1])
-        # Accept finite raw NEB barriers in [0.05, 4.5] eV; blend 85% ZPE-corrected
+        # Accept converged finite raw NEB barriers in [0.05, 4.5] eV; blend 85% ZPE-corrected
         # 5-image NEB with 15% BEP prior and clamp to [max(0.15, 0.5*BEP), max(BEP+0.60, 1.20)] eV
-        # to guard against unconverged image kinks.
-        if np.isfinite(raw_barrier) and 0.05 <= raw_barrier <= 4.5:
+        # to guard against image kinks.
+        if converged and np.isfinite(raw_barrier) and 0.05 <= raw_barrier <= 4.5:
             zpe_corrected = max(0.05, float(raw_barrier) + float(zpe_correction_ev))
             regularized = 0.85 * zpe_corrected + 0.15 * float(fallback)
             lower = max(0.15, 0.50 * float(fallback))
@@ -385,11 +386,12 @@ def write_pyrolysis_validation_json(
         raise ValueError(f'unsafe candidate_id for validation artifact: {safe_id!r}')
     out_dir = Path(kinetics_validation_dir) / safe_id
     out_dir.mkdir(parents=True, exist_ok=True)
+    n_conv = int(neb_record.get('mlip_neb_steps_converged', 0))
     payload: PyrolysisValidationArtifact = {
         'candidate_id': safe_id,
         'complete': True,
         'evidence_level': 'converged_mlip_neb',
-        'mlip_neb_steps_converged': int(neb_record.get('mlip_neb_steps_converged', 0)),
+        'mlip_neb_steps_converged': n_conv,
         'resolved_kinetics_eV': {
             'methane_activation_eV': float(neb_record['E_act_neb']),
             'ch3_dehydrogenation_eV': float(neb_record['ch3_dehydrogenation_eV']),

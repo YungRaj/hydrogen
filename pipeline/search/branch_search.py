@@ -236,7 +236,7 @@ def _select_pending_node(
             ORDER BY priority ASC, start_index ASC LIMIT 1"""
         query = query.replace(
             "ORDER BY priority ASC, start_index ASC",
-            "ORDER BY (stop_index-start_index) ASC, priority ASC, start_index ASC",
+            "ORDER BY priority ASC, (stop_index-start_index) ASC, start_index ASC",
         )
         row = conn.execute(query, (config.application, *target_classes)).fetchone()
         if row is not None:
@@ -244,7 +244,7 @@ def _select_pending_node(
     row = conn.execute(
         """SELECT node_id, material_class, start_index, stop_index, depth
         FROM branch_nodes WHERE application=? AND status='pending'
-        ORDER BY (stop_index-start_index) ASC, priority ASC, start_index ASC LIMIT 1""",
+        ORDER BY priority ASC, (stop_index-start_index) ASC, start_index ASC LIMIT 1""",
         (config.application,),
     ).fetchone()
     return row, 'priority'

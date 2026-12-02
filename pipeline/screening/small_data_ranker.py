@@ -478,6 +478,21 @@ def _fit_secondary_objectives(
             random_state=random_state + offset,
             n_jobs=-1,
         )
+        # Leave-one-material-class-out cross-validation for genuine out-of-fold diagnostics
+        oof_preds = np.empty_like(y_sec, dtype=float)
+        if sec_group_count >= 2:
+            for mc in unique_groups:
+                val_mask = g_sec == mc
+                train_mask = ~val_mask
+                fold_model = ExtraTreesRegressor(
+                    n_estimators=min(128, max(32, int(train_mask.sum()) * 8)),
+                    min_samples_leaf=1,
+                    random_state=random_state + offset,
+                )
+                fold_model.fit(x_sec[train_mask], y_sec[train_mask])
+                oof_preds[val_mask] = fold_model.predict(x_sec[val_mask])
+        else:
+            oof_preds = np.full_like(y_sec, float(np.median(y_sec)), dtype=float)
         sec_model.fit(x_sec, y_sec)
         in_sample = sec_model.predict(x_sec)
         residual = y_sec - in_sample
@@ -489,10 +504,10 @@ def _fit_secondary_objectives(
                 (residual[mask].sum() + CLASS_BIAS_PRIOR_ROWS * global_bias)
                 / (mask.sum() + CLASS_BIAS_PRIOR_ROWS)
             )
-        corr = float(spearmanr(y_sec, in_sample).statistic)
+        corr = float(spearmanr(y_sec, oof_preds).statistic)
         if not np.isfinite(corr):
             corr = 0.0
-        mae = float(np.mean(np.abs(y_sec - in_sample)))
+        mae = float(np.mean(np.abs(y_sec - oof_preds)))
         base_mae = float(np.mean(np.abs(y_sec - np.median(y_sec))))
         models[name] = sec_model
         biases[name] = sec_bias

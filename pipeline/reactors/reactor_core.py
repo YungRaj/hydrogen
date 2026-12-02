@@ -520,15 +520,16 @@ def adiabatic_temperature_drop_k(
     """
     y_feed_initial = min(max(float(feed_initial), 0.0), 1.0)
     y_ar = max(0.0, 1.0 - y_feed_initial)
-    cp_mix_j_mol_k = max(y_feed_initial * 71.5 + y_ar * 20.8, 20.8)
+    conv = min(max(float(conversion), 0.0), 1.0)
+    # Weight gas+solid product heat capacity (2 H2 ≈ 60.4 + C(s) ≈ 21.5 = 81.9 J/(mol·K) at 1000 K)
+    cp_feed_stream = (1.0 - conv) * 71.5 + conv * 81.9
+    cp_mix_j_mol_k = max(y_feed_initial * cp_feed_stream + y_ar * 20.8, 20.8)
     dh_kj_mol = (
         pyrolysis_reaction_enthalpy_kJ_mol(float(T_K))
         if T_K is not None
         else CH4_PYROLYSIS_DELTA_H_KJ_MOL
     )
-    q_j_per_mol_feed = (
-        y_feed_initial * min(max(float(conversion), 0.0), 1.0) * dh_kj_mol * 1000.0
-    )
+    q_j_per_mol_feed = y_feed_initial * conv * dh_kj_mol * 1000.0
     return float(q_j_per_mol_feed / cp_mix_j_mol_k)
 
 
@@ -793,7 +794,7 @@ def common_reactor_result_fields(
         'endothermic_heat_duty_kJ_per_mol_CH4_fed': heat_duty_298,
         'endothermic_heat_duty_T_kJ_per_mol_CH4_fed': heat_duty_t,
         'adiabatic_temperature_drop_K': adiabatic_temperature_drop_k(
-            feed_initial, conv
+            feed_initial, conv, T_K=config.T_inlet_K
         ),
         **kinetics_fields(config),
         **kinetics_evidence(config),

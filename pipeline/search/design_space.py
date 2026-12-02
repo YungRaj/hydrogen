@@ -899,9 +899,23 @@ def _encode_metal_free_carbon(f: _Features, genome: tuple) -> None:
     f.cont[1] = _CODOPANT_LEVELS.get(co_dop, 0.0)
 
 
+def _encode_supported_nanoparticle(f: _Features, genome: tuple) -> None:
+    _, metal, support, facet, diameter_nm, loading_wt_pct, dopants, n_layers, n_vac = genome
+    f.hot(f.metal1, _METAL_IDX, metal)
+    f.hot(f.support, _SUPPORT_IDX, support)
+    f.hot(f.facet, _FACET_IDX, facet)
+    for d in dopants:
+        f.hot(f.dopant, _DOPANT_IDX, d, 0.5)
+    f.cont[0] = float(diameter_nm) / 20.0
+    f.cont[1] = float(loading_wt_pct) / 30.0
+    f.cont[2] = float(n_layers) / 4.0
+    f.cont[3] = float(n_vac) / 3.0
+
+
 _CLASS_ENCODERS = {
     'MoltenMetal': _encode_molten,
     'SolidCatalyst': _encode_solid,
+    'SupportedNanoparticle': _encode_supported_nanoparticle,
     'SAC': _encode_sac,
     'DAC': _encode_dac,
     'MOF': _encode_framework,
@@ -929,7 +943,13 @@ def encode_genome(genome: tuple) -> np.ndarray:
     """
     mat_class = genome[0]
     cls_vec = np.zeros(N_CLASSES)
-    cls_vec[ALL_MATERIAL_CLASSES.index(mat_class) if mat_class in ALL_MATERIAL_CLASSES else 0] = 1.0
+    if mat_class in ALL_MATERIAL_CLASSES:
+        cls_idx = ALL_MATERIAL_CLASSES.index(mat_class)
+    elif mat_class == 'SupportedNanoparticle':
+        cls_idx = ALL_MATERIAL_CLASSES.index('SolidCatalyst')
+    else:
+        cls_idx = 0
+    cls_vec[cls_idx] = 1.0
     features = _Features()
     encoder = _CLASS_ENCODERS.get(mat_class)
     if encoder is not None:

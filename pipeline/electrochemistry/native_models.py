@@ -270,13 +270,6 @@ def coupled_ntec_operating_point(
     da = k_s * h_val / max(d_val, 1e-15)
     c_bulk = henry_val * p_val
     j_max = d_val * c_bulk / max(h_val, 1e-9)
-    j_surface = j_max * (da / (1.0 + da))
-    ntu_rxn = (j_surface * area_val) / max(feed_val, 1e-15)
-    conversion = min(max(1.0 - math.exp(-ntu_rxn), 0.0), 0.98)
-    consumed = conversion * feed_val
-    wall_work_w = mu_val * (shear_val ** 2) * h_val * area_val
-    h2_kg_s = 2.0 * consumed * MOLAR_MASS_H2_KG_MOL
-    spec_energy = wall_work_w / (h2_kg_s * 3.6e6) if h2_kg_s > 0.0 else math.inf
     diag = ntec_screening_point({
         'shear_rate_s': shear_val,
         'particle_diameter_m': 1.0e-4,
@@ -287,6 +280,21 @@ def coupled_ntec_operating_point(
     })
     raw_det = diag.get('detachment_probability')
     det_prob = float(raw_det) if isinstance(raw_det, (int, float)) else 1.0
+    # Couple carbon detachment probability to effective surface site availability
+    da_eff = da * max(0.05, det_prob)
+    j_surface = j_max * (da_eff / (1.0 + da_eff))
+    ntu_rxn = (j_surface * area_val) / max(feed_val, 1e-15)
+    conversion = min(max(1.0 - math.exp(-ntu_rxn), 0.0), 0.98)
+    consumed = conversion * feed_val
+    wall_work_w = mu_val * (shear_val ** 2) * h_val * area_val
+    # Include endothermic CH4 -> C + 2 H2 reaction enthalpy (74.85 kJ/mol)
+    rxn_enthalpy_w = consumed * 74850.0
+    h2_kg_s = 2.0 * consumed * MOLAR_MASS_H2_KG_MOL
+    spec_energy = (
+        (wall_work_w + rxn_enthalpy_w) / (h2_kg_s * 3.6e6)
+        if h2_kg_s > 0.0
+        else math.inf
+    )
     q_surf = 8.6466471676339e-5
     e_field = q_surf / 7.0e-11
     return {
@@ -380,6 +388,9 @@ def coupled_electrochemical_operating_point(
     raw_roughness = cond.get('gde_roughness_factor', 0.35 if is_aqueous else 1.0)
     roughness_val = float(raw_roughness) if isinstance(raw_roughness, (int, float)) else (0.35 if is_aqueous else 1.0)
 
+    raw_bl = cond.get('boundary_layer_m', delta_val)
+    bl_val = float(raw_bl) if isinstance(raw_bl, (int, float)) else delta_val
+
     n_electrons = 4
     c_bulk = henry_val * p_val
     i_lim_a_m2 = (
@@ -387,13 +398,15 @@ def coupled_electrochemical_operating_point(
         * FARADAY_C_MOL
         * d_val
         * c_bulk
-        / max(delta_val, 1e-9)
+        / max(bl_val, 1e-9)
     )
-    e_a_eq = 0.17
+    e_a_eq = max(0.0, turquoise_reversible_voltage_V(t_eff, n_electrons))
     eta_a = max(0.0, v_cell - e_a_eq)
+    # Forward-minus-reverse Butler-Volmer factor ensures i_anode = 0 at eta_a = 0
+    bv_drive = max(0.0, 1.0 - math.exp(-eta_a / (K_B_EV_K * t_eff)))
     r_kinet = roughness_val * 6.5e-4 * math.exp(
         -max(0.05, e_act_val - 0.35 * eta_a) / (K_B_EV_K * t_eff)
-    )
+    ) * bv_drive
     i_kinet_a_m2 = n_electrons * FARADAY_C_MOL * r_kinet * c_bulk
     i_anode_a_m2 = (i_kinet_a_m2 * i_lim_a_m2) / max(i_kinet_a_m2 + i_lim_a_m2, 1e-15)
     c_surface = max(0.0, c_bulk * (1.0 - i_anode_a_m2 / max(i_lim_a_m2, 1e-15)))
@@ -401,8 +414,11 @@ def coupled_electrochemical_operating_point(
     conversion = min(max(1.0 - math.exp(-ntu_ec), 0.0), 0.98)
     j_a_cm2 = i_anode_a_m2 / 1.0e4
     ohmic_drop_v = i_anode_a_m2 * delta_val / max(sigma_val, 1e-6)
+    eta_conc_v = -(K_B_EV_K * t_eff) * math.log(
+        max(1.0 - i_anode_a_m2 / max(i_lim_a_m2, 1e-15), 1e-4)
+    )
     cathode_eta_v = -0.00825
-    v_total = v_cell + ohmic_drop_v + abs(cathode_eta_v)
+    v_total = v_cell + ohmic_drop_v + eta_conc_v + abs(cathode_eta_v)
     spec_energy = (
         v_total * 4.0 * FARADAY_C_MOL / (3.6e6 * MOLAR_MASS_2H2_KG_MOL)
     )

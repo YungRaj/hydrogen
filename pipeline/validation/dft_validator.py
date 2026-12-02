@@ -1105,11 +1105,9 @@ def run_periodic_slab_qe_validation(
         rxn_ev = round(float(e_fin - e_init), 6)
     if e_init is not None and e_ts is not None:
         raw_bar = float(e_ts - e_init)
-        if raw_bar <= 0.0 and e_fin is not None:
-            raw_bar = max(0.35, float(max(e_ts, e_fin) - min(e_init, e_fin)))
         barrier_ev = round(raw_bar, 6)
     if e_ts is not None and e_fin is not None and barrier_ev is not None and rxn_ev is not None:
-        rev_barrier_ev = round(max(0.05, float(barrier_ev - rxn_ev)), 6)
+        rev_barrier_ev = round(float(barrier_ev - rxn_ev), 6)
 
     from pipeline.search.discovery import normalize_candidate_id
 

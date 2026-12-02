@@ -240,13 +240,14 @@ def _electrochemical(
         raise RuntimeError('CH4 consumption exceeds the declared feed')
     # Faraday's law: n_H2 [mol/s] = FE_H2 * I_cathode / (2 * F), with 2 e- per H2.
     h2 = fe_h2 * i_cathode * area / (2.0 * FARADAY)
+    h2_from_ch4 = share * h2
     outputs = {
         'current_density_A_cm2': i_anode / 1.0e4,  # 1 m² = 1e4 cm²
         'cell_voltage_V': voltage,
         'electrical_power_density_W_cm2': voltage * i_anode / 1.0e4,
         'faradaic_efficiency_H2': fe_h2,
         'CH4_conversion': _fraction('CH4_conversion', conversion),
-        'H2_selectivity': _fraction('H2_selectivity', h2 / (2.0 * consumed)) if consumed > 0 else 0.0,
+        'H2_selectivity': _fraction('H2_selectivity', min(h2_from_ch4 / (2.0 * consumed), 1.0)) if consumed > 0 else 0.0,
         'anode_overpotential_V': row['anode_overpotential_V'],
         'cathode_overpotential_V': row['cathode_overpotential_V'],
         'ohmic_drop_V': row['ohmic_drop_V'],
@@ -377,8 +378,25 @@ def run_coupling_step(
     pressure = _parameter(case, 'pressure_Pa')
     surface_c = row['anode_surface_ch4_mol_m3' if reactor_type == 'Electrochemical'
                     else 'interface_ch4_mol_m3']
+    clearance_override: float | None = None
+    if reactor_type != 'Electrochemical':
+        shear = abs(row['wall_shear_rate_s_inv'])
+        det_prob = detachment_probability(
+            _parameter(case, 'adhesion_energy_J_m2'),
+            impact_energy_J(
+                _parameter(case, 'effective_mass_kg'),
+                shear,
+                _parameter(case, 'particle_diameter_m'),
+            ),
+            _parameter(case, 'contact_area_m2'),
+        )
+        clearance_override = min(max(0.25 * float(det_prob), 1.0e-3), 0.25)
     rate, log_line = interface_ch4_destruction_mol_m2_s(
-        case_dir, case, surface_c / (henry * pressure))
+        case_dir,
+        case,
+        surface_c / (henry * pressure),
+        clearance_fraction_override=clearance_override,
+    )
     model = _electrochemical if reactor_type == 'Electrochemical' else _ntec
     computed, outputs, budgets = model(case, row, rate)
     used = _used_values(record, case, reactor_type)
