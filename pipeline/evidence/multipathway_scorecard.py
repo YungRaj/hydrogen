@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 from pathlib import Path
 from typing import cast
+
+logger = logging.getLogger(__name__)
 
 from pipeline.data_models.evidence import (
     CoupledPathwayTEARow,
@@ -154,8 +157,8 @@ def build_multipathway_champion_scorecard(
                         and float(s_bar) > 0.0
                     ):
                         slab_dft_barriers[s_cid] = float(s_bar)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning('Failed to load slab DFT barriers from %s: %s', dn_val_path, exc)
 
     # 1. Phase 1 Discovery Champions with Interfacial Carbon Score & QE DFT Validation
     screening_frames: list[pd.DataFrame] = []
@@ -164,8 +167,8 @@ def build_multipathway_champion_scorecard(
         if ev_path.is_file():
             try:
                 screening_frames.append(pd.read_csv(ev_path))
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning('Failed to load screening evidence %s: %s', ev_path, exc)
     if not screening_frames:
         for extra_subdir in ('prospective', 'pilot'):
             extra_dir = root / 'screening' / extra_subdir
@@ -173,8 +176,8 @@ def build_multipathway_champion_scorecard(
                 for p_csv in sorted(extra_dir.glob('*_pyrolysis.csv')):
                     try:
                         screening_frames.append(pd.read_csv(p_csv))
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.warning('Failed to load screening CSV %s: %s', p_csv, exc)
     discovery_champions: list[DiscoveryChampionRow] = []
     candidate_Lookup: dict[str, dict[str, object]] = {}
     out_of_scope_cids: set[str] = set()

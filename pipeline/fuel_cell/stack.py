@@ -325,18 +325,24 @@ def couple_reactor_to_pemfc_stack(
             )
         )
     )
-    x_pass: float = (
-        min(max(float(raw_x), 1e-4), 0.9999)
-        if isinstance(raw_x, (int, float)) and math.isfinite(float(raw_x)) and float(raw_x) > 0.0
-        else 0.50
-    )
+    if isinstance(raw_x, (int, float)) and math.isfinite(float(raw_x)) and float(raw_x) > 0.0:
+        x_pass: float = min(max(float(raw_x), 1e-4), 0.9999)
+    else:
+        logger.warning(
+            'Missing or non-positive conversion in reactor_result (%r); using 0.50 fallback',
+            raw_x,
+        )
+        x_pass = 0.50
 
     raw_h2_sel = reactor_result.get('H2_selectivity')
-    h2_sel: float = (
-        min(max(float(raw_h2_sel), 0.01), 1.0)
-        if isinstance(raw_h2_sel, (int, float)) and math.isfinite(float(raw_h2_sel))
-        else 1.0
-    )
+    if isinstance(raw_h2_sel, (int, float)) and math.isfinite(float(raw_h2_sel)):
+        h2_sel: float = min(max(float(raw_h2_sel), 0.01), 1.0)
+    else:
+        logger.warning(
+            'Missing or invalid H2_selectivity in reactor_result (%r); using 1.0 fallback',
+            raw_h2_sel,
+        )
+        h2_sel = 1.0
     raw_c2_sel = reactor_result.get('C2_carbon_selectivity')
     c2_sel: float = (
         min(max(float(raw_c2_sel), 0.0), 1.0)

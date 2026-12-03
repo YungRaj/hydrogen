@@ -51,8 +51,8 @@ def _load_json_dir(directory: Path) -> list[dict[str, object]]:
                 loaded = json.load(fh)
             if isinstance(loaded, dict):
                 records.append(dict(loaded))
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning('Failed to load JSON artifact %s: %s', f, exc)
     return records
 
 
@@ -86,8 +86,8 @@ def load_all_results() -> dict[str, object]:
                 continue
             try:
                 screening_map[f.stem] = pd.read_csv(f)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning('Failed to load screening CSV %s: %s', f, exc)
         data['screening'] = screening_map
 
     reactor_records: list[dict[str, object]] = []
@@ -113,8 +113,8 @@ def load_all_results() -> dict[str, object]:
                     loaded = json.load(fh)
                 if isinstance(loaded, dict):
                     reactor_records.append(dict(loaded))
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning('Failed to load reactor JSON %s: %s', f, exc)
     data['reactor'] = reactor_records
     data['dft'] = _load_json_dir(DFT_DIR)
     data['vqe'] = _load_json_dir(VQE_DIR)

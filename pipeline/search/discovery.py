@@ -509,22 +509,25 @@ def _populate_candidate_genome_cache() -> None:
             continue
     for csv_file in results_root.glob('**/*.csv'):
         try:
-            text = csv_file.read_text(encoding='utf-8', errors='ignore')
-            if 'genome' not in text:
-                continue
             import csv as _csv
-            reader = _csv.DictReader(text.splitlines())
-            for row in reader:
-                raw_g = row.get('genome')
-                if not raw_g:
+
+            with csv_file.open('r', encoding='utf-8', errors='ignore') as fh:
+                header = fh.readline()
+                if 'genome' not in header:
                     continue
-                try:
-                    parsed = ast.literal_eval(raw_g)
-                    if isinstance(parsed, tuple):
-                        cid = row.get('candidate_id') or candidate_id(parsed)
-                        _CANDIDATE_GENOME_CACHE[str(cid)] = parsed
-                except Exception:
-                    continue
+                fh.seek(0)
+                reader = _csv.DictReader(fh)
+                for row in reader:
+                    raw_g = row.get('genome')
+                    if not raw_g:
+                        continue
+                    try:
+                        parsed = ast.literal_eval(raw_g)
+                        if isinstance(parsed, tuple):
+                            cid = row.get('candidate_id') or candidate_id(parsed)
+                            _CANDIDATE_GENOME_CACHE[str(cid)] = parsed
+                    except Exception:
+                        continue
         except Exception:
             continue
 
