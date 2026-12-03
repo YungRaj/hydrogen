@@ -68,6 +68,7 @@ def estimate_hydrogen_cost(
     h2_selectivity: float = 1.0,
     specific_energy_kwh_kg_h2: float | None = None,
     feedstock: FeedstockName | str = 'CH4',
+    compression_delta_p_bar: float = 0.0,
 ) -> TEAScenarioEstimate:
     """Return an assumption-labelled screening estimate with PSA hydrocarbon recycle, never a measurement.
 
@@ -94,6 +95,7 @@ def estimate_hydrogen_cost(
         h2_selectivity: Fraction of converted H atoms recovered as H2 in [0.05, 1].
         specific_energy_kwh_kg_h2: Optional pathway-specific energy input in kWh/kg H2.
         feedstock: Hydrocarbon or biomass feedstock formula or alias (strict default ``'CH4'``).
+        compression_delta_p_bar: Optional bed pressure drop in bar to price feed compression work.
 
     Returns:
         Dictionary containing the computed values, status, and supporting metadata.
@@ -166,6 +168,18 @@ def estimate_hydrogen_cost(
     energy: float = base_energy * (
         1.0 + RECYCLE_ENERGY_FRACTION * recycle_ratio
     ) * h2_yield_scale
+    dp_bar = max(float(compression_delta_p_bar), 0.0)
+    if dp_bar > 0.0:
+        import math
+
+        # Polytropic feed compression work (eta=0.72, T_in=300 K) for packed-bed ΔP
+        mol_feed_per_kg_h2 = (1.0 / (0.002016 * max(float(spec.nu_H2), 0.5))) * (
+            h2_yield_scale / max(conv_val, 0.05)
+        )
+        comp_kwh = (
+            mol_feed_per_kg_h2 * 8.314462618 * 300.0 * math.log1p(dp_bar)
+        ) / (0.72 * 3.6e6)
+        energy += comp_kwh
     effective_capex: float = assumptions.capex_usd_kg_h2 * (
         1.0 + RECYCLE_CAPEX_SCALING * recycle_ratio
     ) * h2_yield_scale

@@ -237,6 +237,7 @@ def run_reactor_batch_stage(
             raw_t_k = champ_row.get('T_K')
             raw_sc = champ_row.get('solid_C_selectivity')
             raw_h2_sel = champ_row.get('H2_selectivity')
+            raw_dp = champ_row.get('ergun_delta_p_bar')
             tea_res = cast(
                 dict[str, Any],
                 estimate_hydrogen_cost(
@@ -254,6 +255,9 @@ def run_reactor_batch_stage(
                         else 1.0
                     ),
                     feedstock=str(champ_row.get('feedstock') or 'CH4'),
+                    compression_delta_p_bar=(
+                        float(raw_dp) if isinstance(raw_dp, (int, float)) else 0.0
+                    ),
                 ),
             )
             state['best_h2_cost_usd_kg'] = float(tea_res['h2_cost_usd_kg'])

@@ -210,7 +210,8 @@ def generate_catalyst_ts_fcidump(
         ) from exc
 
     motif_elems = extract_genome_motif_elements(genome)
-    lead_elem = motif_elems[0] if motif_elems else 'Ni'
+    requested_lead_elem = motif_elems[0] if motif_elems else 'Ni'
+    lead_elem = requested_lead_elem
     preferred_tm = ('Pt', 'Pd', 'Ni', 'Co', 'Fe', 'Cu', 'Cr', 'Ti', 'Ru', 'Rh', 'Au', 'Ag', 'Ga')
     if lead_elem not in preferred_tm:
         for alt in motif_elems:
@@ -464,6 +465,9 @@ def generate_catalyst_ts_fcidump(
         'fermion_to_qubit_mapping': 'Jordan-Wigner',
         'fcidump_sha256': _sha256(fcidump_path),
         'catalyst_motif': motif_label,
+        'requested_lead_element': requested_lead_elem,
+        'resolved_lead_element': lead_elem,
+        'element_substituted': bool(lead_elem != requested_lead_elem),
         'hf_energy_Ha': round(hf_energy_Ha, 8),
         'casci_energy_Ha': round(casci_energy_Ha, 8),
         'ccsd_converged': ccsd_converged,
