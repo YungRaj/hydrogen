@@ -26,6 +26,9 @@ def _thread_safe_screening_site(
     lift_a = getattr(_THREAD_LIFT, 'lift_A', None)
     if lift_a is not None and material in _SUPPORTED_CLASSES:
         position = position + float(lift_a) * direction
+        info = getattr(structure, 'info', None)
+        if isinstance(info, dict) and 'particle_diameter_nm' in info:
+            _THREAD_LIFT.last_slab_info = dict(info)
     return position, direction
 
 
@@ -60,6 +63,7 @@ def evaluate_supported_nanoparticle(
     """
     if not genome or genome[0] not in _SUPPORTED_CLASSES:
         raise ValueError('supported-nanoparticle adapter received another class')
+    _THREAD_LIFT.last_slab_info = None
     result: dict[str, Any] = {}
     for lift_A in SUPPORTED_ADSORBATE_LIFTS_A:
         with _lift_supported_adsorption_site(lift_A):
@@ -68,9 +72,13 @@ def evaluate_supported_nanoparticle(
             )
         if result.get('valid') or result.get('error') != 'CH3 adsorbate lost molecular integrity':
             break
-    slab, _, _ = surface_screener.generate_structure(
-        genome, structure_seed=structure_seed
-    )
+    slab_info = getattr(_THREAD_LIFT, 'last_slab_info', None)
+    _THREAD_LIFT.last_slab_info = None
+    if not isinstance(slab_info, dict):
+        slab, _, _ = surface_screener.generate_structure(
+            genome, structure_seed=structure_seed
+        )
+        slab_info = dict(slab.info)
     for key in (
         'particle_diameter_nm',
         'loading_wt_pct',
@@ -78,7 +86,7 @@ def evaluate_supported_nanoparticle(
         'step_site_fraction',
         'effective_strain',
     ):
-        if key in slab.info:
-            result[key] = slab.info[key]
+        if key in slab_info:
+            result[key] = slab_info[key]
     result['screening_protocol'] = SUPPORTED_NANOPARTICLE_PROTOCOL
     return result

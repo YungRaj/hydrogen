@@ -116,18 +116,25 @@ class BatchedInferenceService:
                 except BaseException as exc:
                     request.error = exc
             if len(prepared) > 1:
-                try:
-                    self._predict_into(prepared)
-                except BaseException:
-                    # One bad system must not fail unrelated candidates
-                    # that merely shared its batch; isolate by retrying.
-                    for item in prepared:
-                        self._predict_isolated(item)
+                self._predict_bisected(prepared)
             elif prepared:
                 self._predict_isolated(prepared[0])
         finally:
             for request in requests:
                 request.event.set()
+
+    def _predict_bisected(self, items):
+        """Run batched inference, bisecting on failure to isolate bad geometries in O(log B)."""
+        if len(items) <= 1:
+            if items:
+                self._predict_isolated(items[0])
+            return
+        try:
+            self._predict_into(items)
+        except BaseException:
+            mid = len(items) // 2
+            self._predict_bisected(items[:mid])
+            self._predict_bisected(items[mid:])
 
     def _prepare(self, atoms):
         if len(atoms) == 0:

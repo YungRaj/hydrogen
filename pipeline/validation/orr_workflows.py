@@ -127,15 +127,22 @@ def enumerate_surface_sites(atoms: Atoms, top_tolerance_A: float = 0.75) -> list
 
 
 def apply_orr_corrections(
-    dg_oh: float, dg_o: float, dg_ooh: float, corrections: ORRCorrections
+    dg_oh: float,
+    dg_o: float,
+    dg_ooh: float,
+    corrections: ORRCorrections,
+    *,
+    include_zpe_ts: bool = False,
 ) -> dict:
-    """Apply solvation to states and potential/pH to each one-electron step.
+    """Apply solvation (and optional ZPE/TS) to states and potential/pH to each one-electron step.
 
     Args:
         dg_oh: Dg oh used by this operation.
         dg_o: Dg o used by this operation.
         dg_ooh: Dg ooh used by this operation.
         corrections: Corrections used by this operation.
+        include_zpe_ts: Whether to add ``ZPE_CORRECTIONS_eV`` and ``TS_CORRECTIONS_eV``
+            (default ``False`` when inputs already include ZPE/TS).
 
     Returns:
         Dictionary containing the computed values, status, and supporting metadata.
@@ -144,14 +151,27 @@ def apply_orr_corrections(
         raise ValueError('ORR corrections require a traceable source_id')
     from pipeline.utils import K_B_EV_K
 
+    zpe_ts_oh = 0.0
+    zpe_ts_o = 0.0
+    zpe_ts_ooh = 0.0
+    if include_zpe_ts:
+        from pipeline.validation.dft_fuel_cell import (
+            TS_CORRECTIONS_eV,
+            ZPE_CORRECTIONS_eV,
+        )
+
+        zpe_ts_oh = float(ZPE_CORRECTIONS_eV['OH'] + TS_CORRECTIONS_eV['OH'])
+        zpe_ts_o = float(ZPE_CORRECTIONS_eV['O'] + TS_CORRECTIONS_eV['O'])
+        zpe_ts_ooh = float(ZPE_CORRECTIONS_eV['OOH'] + TS_CORRECTIONS_eV['OOH'])
+
     # Nernstian proton-coupled electron transfer (PCET) shift in the Computational Hydrogen Electrode (CHE) model:
     # ΔG_PCET(U, pH) = e*U + k_B*T*ln(10)*pH (≈ +0.05916 eV/pH at 298.15 K; Nørskov et al., J. Phys. Chem. B 2004).
     kbt_ln10_eV = K_B_EV_K * corrections.temperature_K * np.log(10.0)
     pcet_shift = corrections.electrode_potential_V + kbt_ln10_eV * corrections.pH
     values = {
-        'dG_OH_eV': dg_oh + corrections.solvation_OH_eV,
-        'dG_O_eV': dg_o + corrections.solvation_O_eV,
-        'dG_OOH_eV': dg_ooh + corrections.solvation_OOH_eV,
+        'dG_OH_eV': dg_oh + zpe_ts_oh + corrections.solvation_OH_eV,
+        'dG_O_eV': dg_o + zpe_ts_o + corrections.solvation_O_eV,
+        'dG_OOH_eV': dg_ooh + zpe_ts_ooh + corrections.solvation_OOH_eV,
     }
     # 4-electron associative ORR pathway relative to O2(g) at +4.92 eV (4 * 1.229 V vs RHE)
     base_steps = {
