@@ -440,6 +440,12 @@ def couple_reactor_to_pemfc_stack(
         else None
     )
 
+    raw_dp = reactor_result.get('ergun_delta_p_bar')
+    dp_bar: float = (
+        float(raw_dp)
+        if isinstance(raw_dp, (int, float)) and float(raw_dp) > 0.0
+        else 0.0
+    )
     tea_range = estimate_scenario_range(
         x_pass,
         temperature_K=t_k,
@@ -447,6 +453,7 @@ def couple_reactor_to_pemfc_stack(
         h2_selectivity=h2_sel,
         specific_energy_kwh_kg_h2=spec_e,
         feedstock=spec.formula,
+        compression_delta_p_bar=dp_bar,
     )
     raw_base_lcoh = reactor_result.get('dft_calibrated_tea_base_h2_usd_kg')
     raw_opt_lcoh = reactor_result.get('dft_calibrated_tea_optimistic_h2_usd_kg')

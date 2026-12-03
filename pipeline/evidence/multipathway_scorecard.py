@@ -1852,6 +1852,7 @@ def build_multipathway_champion_scorecard(
             max(pfr_x_f, 1e-4),
             temperature_K=pfr_t_ref,
             solid_c_selectivity=pfr_sc_s,
+            h2_selectivity=pfr_h2_s,
             feedstock=spec.formula,
         )
 
@@ -1866,6 +1867,7 @@ def build_multipathway_champion_scorecard(
             max(mmbcr_x_f, 1e-4),
             temperature_K=mmbcr_t_ref,
             solid_c_selectivity=mmbcr_sc_s,
+            h2_selectivity=mmbcr_h2_s,
             feedstock=spec.formula,
         )
 

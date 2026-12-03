@@ -243,6 +243,7 @@ def estimate_scenario_range(
     h2_selectivity: float = 1.0,
     specific_energy_kwh_kg_h2: float | None = None,
     feedstock: FeedstockName | str = 'CH4',
+    compression_delta_p_bar: float = 0.0,
 ) -> TEAScenarioRangeResult:
     """Evaluate hydrogen cost across named techno-economic scenarios.
 
@@ -253,6 +254,7 @@ def estimate_scenario_range(
         h2_selectivity: Fraction of converted H atoms recovered as H2 in [0.05, 1].
         specific_energy_kwh_kg_h2: Optional pathway-specific energy input in kWh/kg H2.
         feedstock: Hydrocarbon feedstock formula or alias (strict default ``'CH4'``).
+        compression_delta_p_bar: Optional bed pressure drop in bar to price feed compression work.
 
     Returns:
         A dictionary containing estimate scenario range outputs, status, and supporting metadata.
@@ -266,6 +268,7 @@ def estimate_scenario_range(
             h2_selectivity=h2_selectivity,
             specific_energy_kwh_kg_h2=specific_energy_kwh_kg_h2,
             feedstock=feedstock,
+            compression_delta_p_bar=compression_delta_p_bar,
         )
         for name in SCENARIOS
     }
