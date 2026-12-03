@@ -142,7 +142,8 @@ def load_all_results() -> dict[str, object]:
             mp_loaded = dict(
                 build_multipathway_champion_scorecard(results_root=str(RESULTS_DIR))
             )
-        except Exception:
+        except Exception as exc:
+            logger.warning('Failed to build multipathway champion scorecard: %s', exc)
             mp_loaded = {}
     data['multipathway_scorecard'] = mp_loaded
     return data
@@ -1528,7 +1529,8 @@ def _calibration_and_readiness_section() -> list[str]:
     if cal_path.is_file():
         try:
             cal_doc = json.loads(cal_path.read_text(encoding='utf-8'))
-        except Exception:
+        except Exception as exc:
+            logger.warning('Failed to parse calibration diagnostics %s: %s', cal_path, exc)
             cal_doc = {}
         if isinstance(cal_doc, Mapping):
             rows_to_render: list[tuple[str, Mapping[str, object]]] = []

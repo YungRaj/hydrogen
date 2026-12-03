@@ -43,10 +43,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from functools import lru_cache
+import logging
 import math
 from typing import Any, Literal, Sequence
 
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 from pipeline.search.design_space import encode_population, extract_elements
 from pipeline.search.discovery import fast_non_dominated_sort
@@ -545,6 +548,11 @@ def _predict_secondary_with_fallback(
     if pred is not None:
         mean, std = pred
     else:
+        logger.info(
+            'Secondary model %r unavailable; using empirical proxy fallback for %d genomes',
+            target_name,
+            len(genomes),
+        )
         mean = fallback_fn()
         std = (
             0.5 * primary_std

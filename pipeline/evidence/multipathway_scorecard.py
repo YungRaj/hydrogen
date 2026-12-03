@@ -231,8 +231,8 @@ def build_multipathway_champion_scorecard(
                         )
                         if cid_d:
                             converged_cids.add(cid_d)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning('Failed to load DFT artifact %s: %s', dpath, exc)
             if converged_cids:
                 dft_mask = pool['candidate_id'].astype(str).isin(converged_cids)
                 keep_dft_mask = dft_mask.copy()
@@ -265,8 +265,8 @@ def build_multipathway_champion_scorecard(
                         c_disp = cal_info['interfacial_carbon_displacement_A']
                     if i_score is None or pd.isna(i_score):
                         i_score = cal_info['uncalibrated_interfacial_score_eV']
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning('Interfacial calibration failed for %s: %s', cid_str, exc)
             coking = row.get('coking_index')
             champ_entry: DiscoveryChampionRow = {
                 'rank': rank_idx,
