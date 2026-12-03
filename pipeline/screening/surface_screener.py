@@ -498,7 +498,8 @@ def _compute_segregation_energy(slab, active_idx, calc, e_clean):
                 e_swap = slab_swap.get_potential_energy()
                 return e_clean - e_swap
         return 0.0
-    except Exception:
+    except Exception as exc:
+        logger.warning('Segregation energy calculation failed for %s: %s', genome, exc)
         return 0.0
 
 
@@ -537,7 +538,8 @@ def _compute_binding_energy(structure, calc, e_clean, genome):
         metal = genome[1]
         e_metal = ref_energies.get(metal, -4.0)
         return (e_clean - e_empty - e_metal) / 10.0
-    except Exception:
+    except Exception as exc:
+        logger.warning('Binding energy calculation failed for %s: %s', genome, exc)
         return 0.0
 
 

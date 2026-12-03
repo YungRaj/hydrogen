@@ -300,9 +300,9 @@ def _executive_summary(
     lines += [
         _metric_row('FC catalysts evaluated',
                     p5.get('total_evaluated', p5.get('n_cathodes_screened'))),
-        _metric_row('Best PEMFC power density', p5.get('best_power_W_cm2'), '.3f', ' W/cm²'),
-        _metric_row('Best PEMFC efficiency', p5.get('best_efficiency'), '.1%'),
-        _metric_row('Min ORR overpotential', p5.get('min_overpotential_V'), '.3f', ' V'),
+        _metric_row('Best PEMFC power density (CHE screening)', p5.get('best_power_W_cm2'), '.3f', ' W/cm²'),
+        _metric_row('Best PEMFC efficiency (CHE screening)', p5.get('best_efficiency'), '.1%'),
+        _metric_row('Min ORR overpotential (CHE screening)', p5.get('min_overpotential_V'), '.3f', ' V'),
         "",
     ]
     return lines

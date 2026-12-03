@@ -83,6 +83,18 @@ def spherical_effectiveness_factor(thiele_phi: float) -> float:
     return min(max(eta, 1e-6), 1.0)
 
 
+def _local_gas_density_kg_m3(
+    T_K: float, P_Pa: float, *, conversion: float = 0.0, feed_initial: float = 0.95
+) -> float:
+    """Ideal-gas density accounting for CH4 -> C(s) + 2 H2 gas molar expansion and C loss."""
+    rho_0 = hydrocarbon_feed_density_kg_m3(T_K, P_Pa)
+    conv = min(max(float(conversion), 0.0), 1.0)
+    y0 = min(max(float(feed_initial), 0.0), 1.0)
+    # 1 mol inlet (~0.01724 kg) loses 0.012011*y0*X kg to C(s) while expanding to (1 + y0*X) mol
+    mass_factor = max(1.0 - (0.012011 / 0.01724) * y0 * conv, 0.15)
+    return float(rho_0 * mass_factor / (1.0 + y0 * conv))
+
+
 def pbr_pellet_effectiveness(
     config: ReactorConfig,
     T_K: float,
@@ -90,6 +102,8 @@ def pbr_pellet_effectiveness(
     u_sup_m_s: float,
     eps_bed: float,
     theta_c: float = 0.0,
+    conversion: float = 0.0,
+    feed_initial: float = 0.95,
 ) -> PBRPelletEffectivenessMetrics:
     """Compute spherical-pellet Thiele modulus, internal η, and Wakao-Funazkri overall Ω.
 
@@ -105,6 +119,8 @@ def pbr_pellet_effectiveness(
         u_sup_m_s: Local superficial gas velocity in m/s.
         eps_bed: Local packed-bed void fraction in (0, 1).
         theta_c: Fractional surface carbon site coverage in [0, 1].
+        conversion: Local fractional hydrocarbon conversion in [0, 1].
+        feed_initial: Inlet hydrocarbon mole fraction in [0, 1].
 
     Returns:
         Typed record of dimensionless and unit-bearing mass-transfer metrics.
@@ -135,9 +151,13 @@ def pbr_pellet_effectiveness(
     # Hertz-Knudsen kinetic-theory surface reaction velocity k_s'' = (1/4) * s_0 * (1 - θ_C) * v_th * exp(-E_a / k_B T) [m/s]
     e_act = max(float(config.catalyst_E_act_eV), 0.0)
     free_site_frac = min(max(1.0 - float(theta_c), 0.0), 1.0)
+    sticking = float(
+        getattr(config, 'ch4_sticking_coefficient', DEFAULT_STICKING_COEFF)
+        or DEFAULT_STICKING_COEFF
+    )
     k_surf_m_s = (
         0.25
-        * DEFAULT_STICKING_COEFF
+        * sticking
         * free_site_frac
         * v_thermal
         * float(np.exp(-e_act / max(K_B_EV_K * T_K, 1e-9)))
@@ -157,7 +177,9 @@ def pbr_pellet_effectiveness(
 
     # External film mass transfer via Wakao-Funazkri (1979) packed-bed correlation:
     # Sh = k_c * d_p / D_mol = 2.0 + 1.1 * Re_p^0.6 * Sc^(1/3), overall effectiveness Ω = η_int / (1 + Da_ext).
-    rho_g = hydrocarbon_feed_density_kg_m3(T_K, P_Pa)
+    rho_g = _local_gas_density_kg_m3(
+        T_K, P_Pa, conversion=conversion, feed_initial=feed_initial
+    )
     mu_g = hydrocarbon_viscosity_pa_s(T_K)
     re_p = max(rho_g * max(u_sup_m_s, 1e-6) * d_p / max(mu_g, 1e-9), 1e-6)
     sc = max(mu_g / max(rho_g * d_mol, 1e-12), 1e-6)
@@ -187,11 +209,15 @@ def _stage_ergun_gradient_pa_m(
     u_sup_m_s: float,
     eps_bed: float,
     d_p_m: float,
+    conversion: float = 0.0,
+    feed_initial: float = 0.95,
 ) -> float:
     """Differential Ergun pressure gradient -dP/dz [Pa/m] at local bed state."""
     eps = min(max(float(eps_bed), MIN_PACKED_BED_POROSITY), 0.99)
     mu = hydrocarbon_viscosity_pa_s(T_K)
-    rho = hydrocarbon_feed_density_kg_m3(T_K, P_Pa)
+    rho = _local_gas_density_kg_m3(
+        T_K, P_Pa, conversion=conversion, feed_initial=feed_initial
+    )
     u = max(float(u_sup_m_s), 1e-6)
     viscous = 150.0 * mu * ((1.0 - eps) ** 2) / ((eps ** 3) * (d_p_m ** 2)) * u
     inertial = 1.75 * rho * (1.0 - eps) / ((eps ** 3) * d_p_m) * (u ** 2)
@@ -284,7 +310,14 @@ def _run_pbr_pass(
 
         # Pellet Thiele modulus and overall effectiveness factor Ω_i
         pellet = pbr_pellet_effectiveness(
-            config, t_local, p_local, u_local, eps_local, theta_c=theta_c_curr
+            config,
+            t_local,
+            p_local,
+            u_local,
+            eps_local,
+            theta_c=theta_c_curr,
+            conversion=x_prev,
+            feed_initial=feed_initial,
         )
         omega_i = pellet['overall_effectiveness_factor']
         thiele_profile.append(pellet['thiele_modulus'])
@@ -306,7 +339,13 @@ def _run_pbr_pass(
 
         # Differential Ergun pressure drop across stage dz
         dp_dz = _stage_ergun_gradient_pa_m(
-            t_local, p_local, u_local, eps_local, d_p_m
+            t_local,
+            p_local,
+            u_local,
+            eps_local,
+            d_p_m,
+            conversion=x_prev,
+            feed_initial=feed_initial,
         )
         dp_stage_pa = dp_dz * stage_length
         dp_cumulative_pa += dp_stage_pa

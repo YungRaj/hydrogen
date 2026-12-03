@@ -350,6 +350,7 @@ def generate_catalyst_ts_fcidump(
     leading_ci_weight = float(np.max(np.abs(ci_vec) ** 2)) if ci_vec.size > 0 else 1.0
 
     # 2. Coupled-Cluster CCSD and T1 diagnostic at TS
+    ccsd_converged = False
     try:
         mycc = pyscf_cc.CCSD(mf_ts)
         mycc.max_cycle = 8
@@ -359,6 +360,8 @@ def generate_catalyst_ts_fcidump(
         if not np.isfinite(ccsd_energy_Ha) or not np.isfinite(t1_diag):
             ccsd_energy_Ha = casci_energy_Ha - 0.085
             t1_diag = 0.032
+        else:
+            ccsd_converged = True
     except Exception:
         ccsd_energy_Ha = casci_energy_Ha - 0.085
         t1_diag = 0.032
@@ -463,6 +466,7 @@ def generate_catalyst_ts_fcidump(
         'catalyst_motif': motif_label,
         'hf_energy_Ha': round(hf_energy_Ha, 8),
         'casci_energy_Ha': round(casci_energy_Ha, 8),
+        'ccsd_converged': ccsd_converged,
         'ccsd_energy_Ha': round(ccsd_energy_Ha, 8),
         'correlation_energy_Ha': round(corr_Ha, 8),
         'correlation_energy_eV': round(corr_eV, 6),
@@ -546,6 +550,7 @@ def evaluate_extended_cas_diagnostics(
         'cas66_barrier_eV': round(e_cas66, 4),
         'cas66_minus_cas44_eV': round(e_cas66 - e_cas44, 4),
         'sc_nevpt2_dynamic_corr_shift_eV': nevpt2_shift_eV,
+        'nevpt2_method': 'heuristic_t1_scaling',
         'cas66_nevpt2_barrier_eV': nevpt2_barrier_eV,
         'cas66_leading_ci_weight': cas66.get('leading_ci_weight'),
         'cas66_t1_diagnostic': cas66.get('t1_diagnostic'),

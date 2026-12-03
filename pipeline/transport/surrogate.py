@@ -246,8 +246,11 @@ class TransportSurrogate:
             mean = ensemble.mean(axis=0)
             uncertainty = ensemble.std(axis=0)
             prediction_map = dict(zip(self.target_names, mean.tolist()))
+            z_rms = float(np.sqrt(np.mean(z * z)))
             outside = bool(
-                np.any(raw < self.feature_min) or np.any(raw > self.feature_max)
+                np.any(raw < self.feature_min)
+                or np.any(raw > self.feature_max)
+                or z_rms > 3.5
             )
             uncertain = bool(np.any(uncertainty > self.uncertainty_limits))
             finite = bool(
@@ -436,7 +439,11 @@ def fit_transport_surrogate(
     coefficients = []
     # Tikhonov (L2 ridge) regularization matrix lambda*I with unpenalized intercept (penalty[0, 0] = 0):
     # W_hat = (X^T X + lambda * I_0)^+ X^T Y over bootstrap resamples.
-    penalty = np.eye(design.shape[1]) * float(ridge)
+    # Guard underdetermined systems (n_train < n_params) with stronger ridge regularization.
+    effective_ridge = (
+        max(float(ridge), 1e-2) if len(train) < design.shape[1] else float(ridge)
+    )
+    penalty = np.eye(design.shape[1]) * effective_ridge
     penalty[0, 0] = 0.0
     for _ in range(ensemble_size):
         sample = rng.integers(0, len(train), len(train))
