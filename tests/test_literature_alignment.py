@@ -1122,3 +1122,63 @@ def test_bio_derived_and_oxygenated_feedstocks_psa_pemfc_tea(tmp_path: Path) -> 
                 tea['estimates']['base']['h2_cost_usd_kg']
                 < tea['estimates']['base']['gross_h2_cost_usd_kg']
             ), rtype
+
+
+def test_screening_and_descriptor_parity_benchmarks() -> None:
+    """Verify interfacial pyrolysis descriptor AUC, quantum reference parity, and ORR volcano ranking.
+
+    References:
+        - Upham, D. C. et al. Science 2017, 358, 917-921 (molten Ni-Bi CH4 pyrolysis).
+          https://doi.org/10.1126/science.aao5023
+        - Palmer, C. et al. ACS Catal. 2019, 9, 8337-8345 (Cu-Bi molten alloy catalysis).
+          https://doi.org/10.1021/acscatal.9b01833
+        - Bengaard, H. S. et al. J. Catal. 2002, 209, 365-384 (Ni(111) CH4 TS barrier).
+          https://doi.org/10.1006/jcat.2002.3579
+        - Nørskov, J. K. et al. J. Phys. Chem. B 2004, 108, 17886-17892 (ORR volcano).
+    """
+    import json
+    import pandas as pd
+
+    from pipeline.evidence.pyrolysis_benchmark import (
+        analyze_interfacial_pyrolysis_benchmark,
+        validate_benchmark,
+    )
+    from pipeline.evidence.volcano_crosscheck import rank_descriptors, volcano_rate_log10
+
+    repo_root = Path(__file__).resolve().parent.parent
+    benchmark_path = repo_root / 'docs/evidence/pyrolysis_benchmark_dataset.json'
+    screening_csv = repo_root / 'results/screening/pyrolysis_benchmark.csv'
+    quantum_manifest_path = repo_root / 'tests/fixtures/quantum_reference_manifest.json'
+
+    benchmark = json.loads(benchmark_path.read_text(encoding='utf-8'))
+    assert validate_benchmark(benchmark) == []
+
+    rows = pd.read_csv(screening_csv).to_dict(orient='records')
+    report = analyze_interfacial_pyrolysis_benchmark(benchmark, rows)
+    assert report['conditions_scored'] == 24
+    assert report['acceptance_passed'] is True
+    assert float(report['interfacial_carbon_displacement']['auc']) >= 0.95
+    assert float(report['interfacial_pyrolysis_score']['auc']) >= 0.90
+    assert float(report['interfacial_pyrolysis_score']['ci95_low']) > 0.80
+    assert float(report['auc_improvement']) >= 0.35
+
+    # Quantum reference manifest integrity (Bengaard et al. 2002 Ni(111) CH4 activation anchor)
+    manifest = json.loads(quantum_manifest_path.read_text(encoding='utf-8'))
+    assert manifest['references']
+    assert any(
+        '10.1006/jcat.2002.3579' in str(item.get('source_url', ''))
+        and abs(float(item.get('value', 0.0)) - 1.05) < 1e-6
+        for item in manifest['references']
+    )
+
+    # ORR volcano descriptor ranking peaks near dG_OH = 0.86 eV
+    assert volcano_rate_log10(0.86) > volcano_rate_log10(0.45)
+    assert volcano_rate_log10(0.86) > volcano_rate_log10(1.25)
+    ranked = rank_descriptors(
+        [
+            {'candidate_id': 'weak', 'dG_OH_eV': 1.25},
+            {'candidate_id': 'opt', 'dG_OH_eV': 0.86},
+            {'candidate_id': 'strong', 'dG_OH_eV': 0.45},
+        ]
+    )
+    assert ranked[0]['candidate_id'] == 'opt'
