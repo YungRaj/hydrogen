@@ -903,7 +903,7 @@ def _encode_supported_nanoparticle(f: _Features, genome: tuple) -> None:
     _, metal, support, facet, diameter_nm, loading_wt_pct, dopants, n_layers, n_vac = genome
     f.hot(f.metal1, _METAL_IDX, metal)
     f.hot(f.support, _SUPPORT_IDX, support)
-    f.hot(f.facet, _FACET_IDX, facet)
+    f.hot(f.facet, _FACET_LINKER_IDX, facet)
     for d in dopants:
         f.hot(f.dopant, _DOPANT_IDX, d, 0.5)
     f.cont[0] = float(diameter_nm) / 20.0
