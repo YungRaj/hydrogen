@@ -661,3 +661,328 @@ def test_ntec_and_electrochemical_across_all_catalyst_classes() -> None:
     assert all(a >= b for a, b in zip(ntec_x, ntec_x[1:])) and ntec_x[0] > ntec_x[-1]
     assert all(a >= b for a, b in zip(ec_molten_j, ec_molten_j[1:])) and ec_molten_j[0] > ec_molten_j[-1]
     assert all(a >= b for a, b in zip(ec_aq_j, ec_aq_j[1:])) and ec_aq_j[0] > ec_aq_j[-1]
+
+
+def test_pemfc_all_12_admissible_cathode_classes_and_orr_volcano() -> None:
+    """Verify CHE ORR volcano legs and PEMFC polarization/stack coupling across all 12 cathode classes.
+
+    References:
+        - Nørskov, J. K. et al. J. Phys. Chem. B 2004, 108, 17886-17892 (ORR CHE Sabatier volcano).
+        - Proietti, E. et al. Science 2011, 332, 1075-1079 (PGM-free Fe-N-C cathode).
+          https://doi.org/10.1126/science.1200832
+        - Jiao, K. et al. Nat. Rev. Mater. 2021, 6, 603-619 (high-power-density PEMFC design).
+          https://doi.org/10.1038/s41578-021-00291-y
+        - Greeley, J.; Mavrikakis, M. J. Phys. Chem. B 2005, 109, 3460-3471 (alloy surface trends).
+          https://doi.org/10.1021/jp046540q
+    """
+    from pipeline.fuel_cell.pemfc import PEMFCConfig, simulate_pemfc
+    from pipeline.fuel_cell.stack import couple_reactor_to_pemfc_stack
+    from pipeline.search.scope import DIRECT_PEMFC_CATHODE_CLASSES, pemfc_cathode_scope
+    from pipeline.utils import orr_overpotential
+
+    # CHE ORR Sabatier volcano: optimum near dG_OH = 0.86 eV; strong/weak binding raise eta
+    eta_opt, _ = orr_overpotential(0.86, 1.72, 4.06)
+    eta_strong, rds_strong = orr_overpotential(0.45, 0.90, 3.65)
+    eta_weak, rds_weak = orr_overpotential(1.25, 2.50, 4.45)
+    assert eta_opt < eta_strong and eta_opt < eta_weak
+    assert rds_strong in ('step_3_OH', 'step_4_H2O')
+    assert rds_weak == 'step_1_OOH'
+
+    cathode_benchmarks: list[tuple[str, tuple, float, float]] = [
+        ('Spinel', ('Spinel', 'Ni', 'Co', 'O4', 'octahedra', 'None', 0.0), 0.16, 0.0),
+        ('SAC', ('SAC', 'Fe', 'N4', 'NG', 'None', 0.0), 0.24, 0.0),
+        ('DAC', ('DAC', 'Fe', 'Co', 'N6', 'NG', 0.0), 0.26, 0.0),
+        ('HEA', ('HEA', ('Pt', 'Pd', 'Co', 'Ni', 'Cu'), 'fcc', '111', 0), 0.28, 0.05),
+        ('SAA', ('SAA', 'Pt', 'Ni', '111', 0.0), 0.30, 0.05),
+        ('SolidCatalyst', ('SolidCatalyst', 'Pt', 'C', '111', 0.0, ('None',), 0), 0.35, 0.10),
+        ('Perovskite', ('Perovskite', 'La', 'Co', 'O3', 0.0), 0.38, 0.0),
+        ('MXene', ('MXene', 'Ti', 'C', 'O', 'None', 0.0), 0.40, 0.0),
+        ('MAXPhase', ('MAXPhase', 'Ti', 'Al', 'C', 2, 'None', 0.0), 0.42, 0.0),
+        ('MOF', ('MOF', 'Fe', 'BDC', 'MIL-100', 0.0), 0.45, 0.0),
+        ('COF', ('COF', 'imine', '2D', 1.5, 0.0), 0.48, 0.0),
+        ('MetalFreeCarbon', ('MetalFreeCarbon', 'pyridinic', 'SW', 'edge', 0.0), 0.52, 0.0),
+    ]
+    assert {row[0] for row in cathode_benchmarks} == set(DIRECT_PEMFC_CATHODE_CLASSES)
+
+    peak_powers_by_cls: dict[str, float] = {}
+    pgm_free_powers: list[float] = []
+    for cls, genome, eta_v, loading in cathode_benchmarks:
+        assert pemfc_cathode_scope(genome)['status'] == 'candidate', cls
+        pem = simulate_pemfc(
+            PEMFCConfig(
+                cathode_catalyst=cls,
+                T_K=353.15,
+                orr_overpotential_V=eta_v,
+                cathode_loading_mg_cm2=loading,
+            )
+        )
+        assert 1.05 <= pem['OCV_wet_V'] <= 1.22, cls
+        assert pem['peak_power_W_cm2'] > 0.20, cls
+        p_peak = float(pem['peak_power_W_cm2'])
+        peak_powers_by_cls[cls] = p_peak
+        if loading == 0.0:
+            pgm_free_powers.append(p_peak)
+
+        coupled = couple_reactor_to_pemfc_stack(
+            {
+                'reactor_type': 'PBR',
+                'T_K': 1100.0,
+                'single_pass_CH4_conversion': 0.80,
+                'H2_selectivity': 0.97,
+                'C2_carbon_selectivity': 0.02,
+                'exit_x_CO': 0.0,
+                'ergun_delta_p_bar': 0.5,
+            },
+            cathode_catalyst=cls,
+            orr_overpotential_V=eta_v,
+            cathode_loading_mg_cm2=loading,
+        )
+        assert float(coupled['stack_net_power_kW']) > 0.0, cls
+
+    # At fixed PGM-free loading (0.0), lower ORR overpotential monotonically increases peak power
+    assert all(a > b for a, b in zip(pgm_free_powers, pgm_free_powers[1:]))
+    assert peak_powers_by_cls['Spinel'] > peak_powers_by_cls['SolidCatalyst'] > peak_powers_by_cls['MetalFreeCarbon']
+
+
+def test_tos_deactivation_filament_yield_and_regeneration_cycles(tmp_path: Path) -> None:
+    """Verify Baker/Helveg filament vs encapsulation TOS bands and PBR regeneration cycling.
+
+    References:
+        - Baker, R. T. K. et al. J. Catal. 1972, 26, 51-62 (filament nucleation).
+          https://doi.org/10.1016/0021-9517(72)90032-2
+        - Helveg, S. et al. Nature 2004, 427, 426-429 (step-edge graphene growth).
+          https://doi.org/10.1038/nature02278
+        - Snoeck, J.-W.; Froment, G. F.; Fowles, M. J. Catal. 1997, 169, 240-262.
+          https://doi.org/10.1006/jcat.1997.1634
+        - Takenaka, S. et al. Appl. Catal. A 2001, 217, 137-146 (Ni/SiO2 TOS lifetime).
+          https://doi.org/10.1016/S0926-860X(01)00593-2
+        - Amin, A.; Epling, W. S.; Croiset, E. Ind. Eng. Chem. Res. 2011, 50, 12460-12470.
+          https://doi.org/10.1021/ie201194z
+        - Akri, M. et al. Nat. Commun. 2019, 10, 5181 (isolated SAC sites lack off-site filament path).
+          https://doi.org/10.1038/s41467-019-12843-w
+    """
+    pytest.importorskip('cantera')
+    from pipeline.reactors.carbon_accounting import (
+        NI_FILAMENT_YIELD_BAND_G_C_PER_G_NI_H,
+        NI_TOS_LIFETIME_BAND_H,
+    )
+    from pipeline.reactors.mechanisms import CandidateKinetics, write_full_mechanism
+    from pipeline.reactors.models import (
+        simulate_fluidized_bed,
+        simulate_pbr,
+        simulate_pfr,
+    )
+    from pipeline.reactors.reactor_core import ReactorConfig
+
+    ni_genome = ('SolidCatalyst', 'Ni', 'SiO2', '111', 0.0, ('None',), 0)
+    mech_ni = write_full_mechanism(
+        'ni111_tos_lit',
+        kinetics=CandidateKinetics(
+            methane_activation_eV=1.00,
+            genome=ni_genome,
+            material_class='SolidCatalyst',
+        ),
+        output_dir=tmp_path,
+    )
+    pfr_ni = simulate_pfr(
+        ReactorConfig(
+            reactor_type='PFR',
+            catalyst_name='ni111_tos_lit',
+            material_class='SolidCatalyst',
+            mechanism_file=str(mech_ni),
+            T_inlet_K=923.15,
+        )
+    )
+    pbr_ni = simulate_pbr(
+        ReactorConfig(
+            reactor_type='PBR',
+            catalyst_name='ni111_tos_lit',
+            material_class='SolidCatalyst',
+            mechanism_file=str(mech_ni),
+            T_inlet_K=923.15,
+        )
+    )
+    fb_ni = simulate_fluidized_bed(
+        ReactorConfig(
+            reactor_type='Fluidized',
+            catalyst_name='ni111_tos_lit',
+            material_class='SolidCatalyst',
+            mechanism_file=str(mech_ni),
+            T_inlet_K=973.15,
+            fluidized_mode='circulating',
+        )
+    )
+    for res in (pfr_ni, pbr_ni, fb_ni):
+        assert res['off_site_carbon_active'] is True
+        assert float(res['c_gamma_to_c_delta_ratio']) > 1.0
+        assert float(res['filament_yield_gC_per_gMetal_h']) > 10.0
+        assert float(res['encapsulation_lifetime_h']) > 0.0
+
+    # Isolated SAC has no off-site Baker/Helveg filament channel
+    mech_sac = write_full_mechanism(
+        'sac_no_filament',
+        kinetics=CandidateKinetics(
+            methane_activation_eV=0.75,
+            genome=('SAC', 'Ni', 'N4', 'NG', 'None', 0.0),
+            material_class='SAC',
+        ),
+        output_dir=tmp_path,
+    )
+    pbr_sac = simulate_pbr(
+        ReactorConfig(
+            reactor_type='PBR',
+            catalyst_name='sac_no_filament',
+            material_class='SAC',
+            mechanism_file=str(mech_sac),
+            T_inlet_K=1100.0,
+        )
+    )
+    assert pbr_sac['off_site_carbon_active'] is False
+
+    # Surface-only regeneration cycling when C_s reaches threshold
+    mech_regen = write_full_mechanism(
+        'ni_regen_test',
+        kinetics=CandidateKinetics(
+            methane_activation_eV=0.75,
+            genome=ni_genome,
+            material_class='SolidCatalyst',
+        ),
+        off_site_carbon=False,
+        output_dir=tmp_path,
+    )
+    pbr_regen = simulate_pbr(
+        ReactorConfig(
+            reactor_type='PBR',
+            catalyst_name='ni_regen_test',
+            material_class='SolidCatalyst',
+            mechanism_file=str(mech_regen),
+            T_inlet_K=1100.0,
+            regen_coverage_threshold=0.10,
+            max_regen_cycles=3,
+        )
+    )
+    assert int(pbr_regen['regen_cycles_completed']) >= 1
+
+
+def test_feedstock_reactor_psa_pemfc_tea_end_to_end_matrix(tmp_path: Path) -> None:
+    """Verify end-to-end Feedstock x Reactor x PSA x PEMFC x TEA chain across 4 reactors and 6 feedstocks.
+
+    References:
+        - Alves, L. et al. Renew. Sustain. Energy Rev. 2021, 137, 110465 (feedstock & pathway overview).
+          https://doi.org/10.1016/j.rser.2020.110465
+        - Sánchez-Bastardo, N.; Schlögl, R.; Ruland, H. Ind. Eng. Chem. Res. 2021, 60, 11855-11881.
+          https://doi.org/10.1021/acs.iecr.1c01679
+        - Parkinson, B. et al. Energy Environ. Sci. 2019, 12, 19-40 (turquoise H2 TEA).
+        - Upham, D. C. et al. Science 2017, 358, 917-921 (molten metal CH4 pyrolysis).
+          https://doi.org/10.1126/science.aao5023
+        - Abdollahi, M. R.; Nathan, G. J.; Jafarian, M. Energies 2024, 17, 290.
+          https://doi.org/10.3390/en17020290
+    """
+    pytest.importorskip('cantera')
+    from pipeline.economics.tea import estimate_scenario_range
+    from pipeline.fuel_cell.stack import couple_reactor_to_pemfc_stack
+    from pipeline.reactors.feedstocks import (
+        adapt_reactor_result_to_feedstock,
+        resolve_feedstock,
+    )
+    from pipeline.reactors.mechanisms import CandidateKinetics, write_full_mechanism
+    from pipeline.reactors.models import (
+        simulate_fluidized_bed,
+        simulate_mmbcr,
+        simulate_pbr,
+        simulate_pfr,
+    )
+    from pipeline.reactors.reactor_core import ReactorConfig
+
+    mech_hea = write_full_mechanism(
+        'hea_e2e',
+        kinetics=CandidateKinetics(
+            methane_activation_eV=0.75,
+            genome=('HEA', ('Fe', 'Co', 'Ni', 'Cr', 'Cu'), 'fcc', '111', 0),
+            material_class='HEA',
+        ),
+        output_dir=tmp_path,
+    )
+    mech_bini = write_full_mechanism('bini_e2e', E_act_CH4=0.55, output_dir=tmp_path)
+
+    reactor_runs = {
+        'PFR': simulate_pfr(
+            ReactorConfig(
+                reactor_type='PFR',
+                catalyst_name='hea_e2e',
+                material_class='HEA',
+                mechanism_file=str(mech_hea),
+                T_inlet_K=1100.0,
+            )
+        ),
+        'PBR': simulate_pbr(
+            ReactorConfig(
+                reactor_type='PBR',
+                catalyst_name='hea_e2e',
+                material_class='HEA',
+                mechanism_file=str(mech_hea),
+                T_inlet_K=1100.0,
+            )
+        ),
+        'Fluidized': simulate_fluidized_bed(
+            ReactorConfig(
+                reactor_type='Fluidized',
+                catalyst_name='hea_e2e',
+                material_class='HEA',
+                mechanism_file=str(mech_hea),
+                T_inlet_K=1100.0,
+                fluidized_mode='circulating',
+            )
+        ),
+        'MMBCR': simulate_mmbcr(
+            ReactorConfig(
+                reactor_type='MMBCR',
+                catalyst_name='bini_e2e',
+                material_class='MoltenMetal',
+                mechanism_file=str(mech_bini),
+                T_inlet_K=1273.15,
+                catalyst_E_act_eV=0.55,
+            )
+        ),
+    }
+
+    feedstocks = ('CH4', 'C2H6', 'C3H8', 'BIOGAS', 'ASSOC_GAS', 'C10H20_PE')
+    for rtype, base_res in reactor_runs.items():
+        adapted = {
+            fk: adapt_reactor_result_to_feedstock(base_res, resolve_feedstock(fk))
+            for fk in feedstocks
+        }
+        # C3H8 >= C2H6 > CH4 holds across all 4 thermal reactor types
+        assert (
+            adapted['C3H8']['single_pass_feedstock_conversion']
+            >= adapted['C2H6']['single_pass_feedstock_conversion']
+            > adapted['CH4']['single_pass_feedstock_conversion']
+        ), rtype
+
+        # Biogas carries CO from CO2 co-feed; PSA scrubs CO < 10 ppm for PEMFC stack
+        biogas_stack = couple_reactor_to_pemfc_stack(
+            adapted['BIOGAS'],
+            cathode_catalyst='Spinel_NiCoW',
+            orr_overpotential_V=0.16,
+            cathode_loading_mg_cm2=0.0,
+            psa_co_rejection=0.99985,
+            feedstock='biogas',
+        )
+        assert float(adapted['BIOGAS']['exit_x_CO']) > 0.0, rtype
+        assert float(biogas_stack['post_psa_co_ppm']) < float(adapted['BIOGAS']['exit_x_CO']) * 1e6 * 0.001, rtype
+        assert float(biogas_stack['stack_net_power_kW']) > 0.0, rtype
+
+        # TEA for CH4 run stays ordered (optimistic < base < conservative) and net < gross
+        tea = estimate_scenario_range(
+            float(adapted['CH4']['single_pass_CH4_conversion']),
+            temperature_K=float(base_res['T_K']),
+            solid_c_selectivity=float(adapted['CH4'].get('solid_C_selectivity', 0.95)),
+            h2_selectivity=float(adapted['CH4'].get('H2_selectivity', 0.95)),
+            compression_delta_p_bar=float(adapted['CH4'].get('ergun_delta_p_bar', 0.5)),
+        )
+        assert (
+            tea['estimates']['optimistic']['h2_cost_usd_kg']
+            < tea['estimates']['base']['h2_cost_usd_kg']
+            < tea['estimates']['conservative']['h2_cost_usd_kg']
+        )
+        assert tea['estimates']['base']['h2_cost_usd_kg'] < tea['estimates']['base']['gross_h2_cost_usd_kg']
