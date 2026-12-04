@@ -578,8 +578,22 @@ fi
 
     # Step 3: Run pyright + pytest contracts (+ MOOSE verification when installed or requested)
     print('[runpod-ci] Running pyright and pytest contract suite on pod...', flush=True)
+    moose_boot = (
+        'if [ ! -x /opt/envs/moose-env/bin/moose-opt ] && ! command -v moose-opt >/dev/null 2>&1; then '
+        'echo "[runpod-ci] Installing Miniforge + moose-env (NTEC / electrochemical MOOSE solver)..."; '
+        'if [ ! -x /opt/miniforge3/bin/conda ]; then '
+        'curl -fsSL -o /tmp/miniforge.sh https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh; '
+        'bash /tmp/miniforge.sh -b -p /opt/miniforge3; '
+        'fi; '
+        'mkdir -p /opt/envs; '
+        '/opt/miniforge3/bin/conda env create -q -p /opt/envs/moose-env -f /root/hydrogen/environments/environment-moose.yml; '
+        'fi; '
+        if include_moose
+        else ''
+    )
     moose_block = (
-        'if [ -x /opt/envs/moose-env/bin/moose-opt ]; then '
+        moose_boot
+        + 'if [ -x /opt/envs/moose-env/bin/moose-opt ]; then '
         'export MOOSE_EXECUTABLE=/opt/envs/moose-env/bin/moose-opt; '
         'fi; '
         'if [ "' + ('1' if include_moose else '0') + '" = "1" ] || command -v moose-opt >/dev/null 2>&1 || [ -n "${MOOSE_EXECUTABLE:-}" ]; then '
