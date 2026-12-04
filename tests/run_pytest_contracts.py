@@ -11,6 +11,7 @@ PYTEST_CONTRACTS = (
     "test_atomistic_validation_contracts.py",
     "test_attribution_contracts.py",
     "test_electrochemical_adapter_status.py",
+    "test_literature_alignment.py",
     "test_native_electrochemistry_contracts.py",
     "test_native_model_contracts.py",
     "test_objectives.py",
