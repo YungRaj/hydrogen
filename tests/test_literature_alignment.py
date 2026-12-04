@@ -986,3 +986,139 @@ def test_feedstock_reactor_psa_pemfc_tea_end_to_end_matrix(tmp_path: Path) -> No
             < tea['estimates']['conservative']['h2_cost_usd_kg']
         )
         assert tea['estimates']['base']['h2_cost_usd_kg'] < tea['estimates']['base']['gross_h2_cost_usd_kg']
+
+
+def test_bio_derived_and_oxygenated_feedstocks_psa_pemfc_tea(tmp_path: Path) -> None:
+    """Verify bio-derived & oxygenated feedstocks across PBR/MMBCR, PSA CO scrubbing, PEMFC, and TEA.
+
+    References:
+        - Timmerberg, S.; Kaltschmitt, M.; Finkbeiner, M. Energy Convers. Manag. X 2020, 7, 100043
+          (carbon-negative biomethane pyrolysis).
+        - Palmer, C. et al. Renew. Sustain. Energy Rev. 2021 (direct biogas pyrolysis).
+        - Czernik, S.; French, R. Energy Fuels 2006 (catalytic pyrolysis of waste lipids to H2).
+        - Valliyappan, T.; Bakhshi, N. N.; Dalai, A. K. Int. J. Hydrogen Energy 2008 (glycerol pyrolysis).
+        - Wang, D. et al. Ind. Eng. Chem. Res. 1997 (catalytic cracking of bio-oil to H2 + biochar).
+        - Chen, W.-H. et al. Prog. Energy Combust. Sci. 2021 (biomass catalytic pyrolysis).
+        - Sánchez-Bastardo, N.; Schlögl, R.; Ruland, H. Ind. Eng. Chem. Res. 2021, 60, 11855-11881.
+          https://doi.org/10.1021/acs.iecr.1c01679
+    """
+    pytest.importorskip('cantera')
+    from pipeline.economics.tea import estimate_scenario_range
+    from pipeline.fuel_cell.stack import couple_reactor_to_pemfc_stack
+    from pipeline.reactors.feedstocks import (
+        adapt_reactor_result_to_feedstock,
+        resolve_feedstock,
+    )
+    from pipeline.reactors.mechanisms import CandidateKinetics, write_full_mechanism
+    from pipeline.reactors.models import simulate_mmbcr, simulate_pbr
+    from pipeline.reactors.reactor_core import ReactorConfig
+
+    mech_hea = write_full_mechanism(
+        'hea_bio',
+        kinetics=CandidateKinetics(
+            methane_activation_eV=0.75,
+            genome=('HEA', ('Fe', 'Co', 'Ni', 'Cr', 'Cu'), 'fcc', '111', 0),
+            material_class='HEA',
+        ),
+        output_dir=tmp_path,
+    )
+    mech_bini = write_full_mechanism('bini_bio', E_act_CH4=0.55, output_dir=tmp_path)
+
+    pbr_base = simulate_pbr(
+        ReactorConfig(
+            reactor_type='PBR',
+            catalyst_name='hea_bio',
+            material_class='HEA',
+            mechanism_file=str(mech_hea),
+            T_inlet_K=1100.0,
+        )
+    )
+    mmbcr_base = simulate_mmbcr(
+        ReactorConfig(
+            reactor_type='MMBCR',
+            catalyst_name='bini_bio',
+            material_class='MoltenMetal',
+            mechanism_file=str(mech_bini),
+            T_inlet_K=1273.15,
+            catalyst_E_act_eV=0.55,
+        )
+    )
+
+    bio_feeds = (
+        'BIOMETHANE',
+        'C18H34O2_LIPID',
+        'C3H8O3_GLYCEROL',
+        'C6H10O2_BIOOIL',
+        'C6H10O4_BIOMASS',
+    )
+    for rtype, base_res in (('PBR', pbr_base), ('MMBCR', mmbcr_base)):
+        adapted = {
+            fk: adapt_reactor_result_to_feedstock(base_res, resolve_feedstock(fk))
+            for fk in bio_feeds
+        }
+        # Biomethane has n_O=0 -> zero CO and >90% solid carbon selectivity
+        assert float(adapted['BIOMETHANE']['exit_x_CO']) == pytest.approx(0.0, abs=1e-9), rtype
+        assert float(adapted['BIOMETHANE']['solid_C_selectivity']) > 0.90, rtype
+
+        # Oxygenated bio-feedstocks crack more readily than CH4/biomethane and co-produce CO
+        for ox_fk in ('C18H34O2_LIPID', 'C3H8O3_GLYCEROL', 'C6H10O2_BIOOIL', 'C6H10O4_BIOMASS'):
+            assert (
+                float(adapted[ox_fk]['single_pass_feedstock_conversion'])
+                > float(adapted['BIOMETHANE']['single_pass_feedstock_conversion'])
+            ), (rtype, ox_fk)
+            assert float(adapted[ox_fk]['exit_x_CO']) > 0.0, (rtype, ox_fk)
+            assert (
+                float(adapted[ox_fk]['solid_C_selectivity'])
+                < float(adapted['BIOMETHANE']['solid_C_selectivity'])
+            ), (rtype, ox_fk)
+
+        # Higher O/C ratio (C6H10O4_BIOMASS vs C18H34O2_LIPID) produces more CO in the gas phase
+        assert (
+            float(adapted['C6H10O4_BIOMASS']['exit_x_CO'])
+            > float(adapted['C18H34O2_LIPID']['exit_x_CO'])
+        ), rtype
+
+        # PSA CO scrubbing preserves PEMFC stack power on oxygenated bio-oil/biomass feeds
+        for ox_fk in ('C3H8O3_GLYCEROL', 'C6H10O2_BIOOIL', 'C6H10O4_BIOMASS'):
+            clean = couple_reactor_to_pemfc_stack(
+                adapted[ox_fk],
+                cathode_catalyst='Spinel_NiCoW',
+                orr_overpotential_V=0.16,
+                cathode_loading_mg_cm2=0.0,
+                psa_co_rejection=0.99985,
+                feedstock=ox_fk,
+            )
+            poor = couple_reactor_to_pemfc_stack(
+                adapted[ox_fk],
+                cathode_catalyst='Spinel_NiCoW',
+                orr_overpotential_V=0.16,
+                cathode_loading_mg_cm2=0.0,
+                psa_co_rejection=0.90,
+                feedstock=ox_fk,
+            )
+            assert float(clean['post_psa_co_ppm']) < float(poor['post_psa_co_ppm']), (rtype, ox_fk)
+            assert float(clean['stack_net_power_kW']) > float(poor['stack_net_power_kW']), (rtype, ox_fk)
+
+        # TEA: both Biomethane and Biomass retain positive solid-C credits and ordered cost bands
+        tea_rng = estimate_scenario_range(
+            float(adapted['BIOMETHANE']['single_pass_feedstock_conversion']),
+            temperature_K=float(base_res['T_K']),
+            solid_c_selectivity=float(adapted['BIOMETHANE']['solid_C_selectivity']),
+            h2_selectivity=float(adapted['BIOMETHANE']['H2_selectivity']),
+        )
+        tea_bio = estimate_scenario_range(
+            float(adapted['C6H10O4_BIOMASS']['single_pass_feedstock_conversion']),
+            temperature_K=float(base_res['T_K']),
+            solid_c_selectivity=float(adapted['C6H10O4_BIOMASS']['solid_C_selectivity']),
+            h2_selectivity=float(adapted['C6H10O4_BIOMASS']['H2_selectivity']),
+        )
+        for tea in (tea_rng, tea_bio):
+            assert (
+                tea['estimates']['optimistic']['h2_cost_usd_kg']
+                < tea['estimates']['base']['h2_cost_usd_kg']
+                < tea['estimates']['conservative']['h2_cost_usd_kg']
+            )
+            assert (
+                tea['estimates']['base']['h2_cost_usd_kg']
+                < tea['estimates']['base']['gross_h2_cost_usd_kg']
+            ), rtype
