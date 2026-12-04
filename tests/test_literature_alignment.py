@@ -383,3 +383,281 @@ def test_electrochemical_zero_overpotential_ntec_and_advanced_catalyst_gating() 
     assert phase_stable_at_application_T(hea, application=APPLICATION_PYROLYSIS, T_K=1100.0)['status'] == 'candidate'
     assert phase_stable_at_application_T(te_melt, application=APPLICATION_PYROLYSIS, T_K=1100.0)['status'] == 'out_of_scope'
     assert phase_stable_at_application_T(te_melt, application=APPLICATION_PEMFC, T_K=353.15)['status'] == 'out_of_scope'
+
+
+def test_catalyst_class_reactor_applicability_and_phase_scope_matrix() -> None:
+    """Verify full 15-class x 6-reactor applicability, off-site carbon gating, and phase scope.
+
+    References:
+        - Baker, R. T. K. et al. J. Catal. 1972, 26, 51-62 (filament nucleation on Ni/Fe/Co).
+          https://doi.org/10.1016/0021-9517(72)90032-2
+        - Helveg, S. et al. Nature 2004, 427, 426-429 (in situ TEM nanofibre growth).
+          https://doi.org/10.1038/nature02278
+        - Akri, M. et al. Nat. Commun. 2019, 10, 5181 (isolated SAC sites resist coking).
+          https://doi.org/10.1038/s41467-019-12843-w
+        - Joubert, J.-M. et al. J. Alloys Compd. 2021, 862, 158163 (hydride decomposition).
+          https://doi.org/10.1016/j.jallcom.2020.158163
+        - Hupp, J. T.; Farha, O. K. et al. Energy Environ. Sci. 2022 (MOF pyrolysis >= 550 C).
+          https://doi.org/10.1039/d2ee01010k
+        - Upham, D. C. et al. Science 2017, 358, 917-921 (molten-metal bubble column).
+          https://doi.org/10.1126/science.aao5023
+    """
+    from pipeline.reactors.mechanisms import off_site_carbon_allowed
+    from pipeline.reactors.modes import REACTOR_MODELS, reactor_applicability
+    from pipeline.search.scope import (
+        APPLICATION_PEMFC,
+        APPLICATION_PYROLYSIS,
+        pemfc_cathode_scope,
+        phase_stable_at_application_T,
+    )
+
+    representative_genomes: dict[str, tuple] = {
+        'SolidCatalyst': ('SolidCatalyst', 'Ni', 'Al2O3', '111', 0.0, ('None',), 0),
+        'SupportedNanoparticle': ('SupportedNanoparticle', 'Ni', 'Al2O3', 'cuboctahedron', 3.0, 0.0, ('None',), 0),
+        'HEA': ('HEA', ('Fe', 'Co', 'Ni', 'Cr', 'Cu'), 'fcc', '111', 0),
+        'SAA': ('SAA', 'Pt', 'Ni', '111', 0.0),
+        'SAC': ('SAC', 'Ni', 'N4', 'NG', 'None', 0.0),
+        'DAC': ('DAC', 'Ni', 'Fe', 'N6', 'NG', 0.0),
+        'MAXPhase': ('MAXPhase', 'Ti', 'Al', 'C', 2, 'None', 0.0),
+        'Spinel': ('Spinel', 'Ni', 'Co', 'O4', 'octahedra', 'None', 0.0),
+        'MetalFreeCarbon': ('MetalFreeCarbon', 'pyridinic', 'SW', 'edge', 0.0),
+        'MoltenMetal': ('MoltenMetal', 'Bi', 'Ni', 0.27, 1273),
+        'MetalHydride': ('MetalHydride', 'LaNi5', 'AB5', 0.0),
+        'MOF': ('MOF', 'Zr', 'BDC', 'UiO-66', 0.0),
+        'COF': ('COF', 'imine', '2D', 1.5, 0.0),
+        'MXene': ('MXene', 'Ti', 'C', 'O', 'None', 0.0),
+        'Perovskite': ('Perovskite', 'La', 'Ni', 'O3', 0.0),
+    }
+    in_scope_pyrolysis_solid = {
+        'SolidCatalyst', 'SupportedNanoparticle', 'HEA', 'SAA',
+        'SAC', 'DAC', 'MAXPhase', 'Spinel', 'MetalFreeCarbon',
+    }
+    out_of_scope_pyrolysis = {'MetalHydride', 'MOF', 'COF', 'MXene', 'Perovskite'}
+    out_of_scope_pemfc = {'MetalHydride', 'MoltenMetal'}
+    nanoparticle_off_site = {'SolidCatalyst', 'SupportedNanoparticle', 'HEA', 'SAA'}
+
+    assert set(representative_genomes) == (
+        in_scope_pyrolysis_solid | out_of_scope_pyrolysis | {'MoltenMetal'}
+    )
+    assert set(REACTOR_MODELS) == {'PFR', 'PBR', 'Fluidized', 'MMBCR', 'NTEC', 'Electrochemical'}
+
+    for cls, genome in representative_genomes.items():
+        # Reactor bed/interface applicability across all 6 reactor types
+        for rtype in ('PFR', 'PBR', 'Fluidized'):
+            ok, _ = reactor_applicability(rtype, cls)
+            assert ok is (cls != 'MoltenMetal'), (rtype, cls)
+        mmbcr_ok, _ = reactor_applicability('MMBCR', cls)
+        assert mmbcr_ok is (cls == 'MoltenMetal'), cls
+        assert reactor_applicability('NTEC', cls) == (True, None)
+        assert reactor_applicability('Electrochemical', cls) == (True, None)
+
+        # Pyrolysis high-T phase stability (ADR 0001)
+        pyr_scope = phase_stable_at_application_T(
+            genome, application=APPLICATION_PYROLYSIS, T_K=1100.0
+        )
+        expected_pyr = 'out_of_scope' if cls in out_of_scope_pyrolysis else 'candidate'
+        assert pyr_scope['status'] == expected_pyr, (cls, pyr_scope)
+
+        # PEMFC cathode scope (353.15 K)
+        if cls != 'SupportedNanoparticle':
+            pem_scope = pemfc_cathode_scope(genome)
+            expected_pem = 'out_of_scope' if cls in out_of_scope_pemfc else 'candidate'
+            assert pem_scope['status'] == expected_pem, (cls, pem_scope)
+
+        # Baker/Helveg off-site carbon nucleation gate
+        assert off_site_carbon_allowed(genome, cls) is (cls in nanoparticle_off_site), cls
+
+
+def test_thermocatalytic_reactors_all_in_scope_catalyst_classes(tmp_path: Path) -> None:
+    """Verify PFR, PBR, and Fluidized Bed behavior across all 9 in-scope solid catalyst classes.
+
+    References:
+        - Bengaard, H. S. et al. J. Catal. 2002, 209, 365-384 (Ni CH4 activation).
+          https://doi.org/10.1006/jcat.2002.3579
+        - Xu, M. et al. Appl. Catal. A 2021, 611, 117967 (structure sensitivity & C selectivity).
+          https://doi.org/10.1016/j.apcata.2020.117967
+        - Akri, M. et al. Nat. Commun. 2019, 10, 5181 (atomically dispersed active sites).
+          https://doi.org/10.1038/s41467-019-12843-w
+        - Ermakova, M. A.; Ermakov, D. Yu. Catal. Today 2002, 77, 225-235 (fluidized CH4 cracking).
+          https://doi.org/10.1016/S0920-5861(02)00248-1
+        - Sánchez-Bastardo, N.; Schlögl, R.; Ruland, H. Ind. Eng. Chem. Res. 2021, 60, 11855-11881.
+          https://doi.org/10.1021/acs.iecr.1c01679
+    """
+    pytest.importorskip('cantera')
+    from pipeline.reactors.equilibrium import equilibrium_ch4_conversion_tp
+    from pipeline.reactors.mechanisms import CandidateKinetics, write_full_mechanism
+    from pipeline.reactors.models import (
+        simulate_fluidized_bed,
+        simulate_pbr,
+        simulate_pfr,
+    )
+    from pipeline.reactors.reactor_core import (
+        CLASS_SITE_UTILIZATION_FACTOR,
+        ReactorConfig,
+    )
+
+    in_scope_classes: list[tuple[str, tuple]] = [
+        ('SolidCatalyst', ('SolidCatalyst', 'Ni', 'Al2O3', '111', 0.0, ('None',), 0)),
+        ('SupportedNanoparticle', ('SupportedNanoparticle', 'Ni', 'Al2O3', 'cuboctahedron', 3.0, 0.0, ('None',), 0)),
+        ('HEA', ('HEA', ('Fe', 'Co', 'Ni', 'Cr', 'Cu'), 'fcc', '111', 0)),
+        ('SAA', ('SAA', 'Pt', 'Ni', '111', 0.0)),
+        ('SAC', ('SAC', 'Ni', 'N4', 'NG', 'None', 0.0)),
+        ('DAC', ('DAC', 'Ni', 'Fe', 'N6', 'NG', 0.0)),
+        ('MAXPhase', ('MAXPhase', 'Ti', 'Al', 'C', 2, 'None', 0.0)),
+        ('Spinel', ('Spinel', 'Ni', 'Co', 'O4', 'octahedra', 'None', 0.0)),
+        ('MetalFreeCarbon', ('MetalFreeCarbon', 'pyridinic', 'SW', 'edge', 0.0)),
+    ]
+    x_eq_1100 = equilibrium_ch4_conversion_tp(1100.0, 101325.0, 1.0)
+    pbr_conv_by_class: dict[str, float] = {}
+
+    for cls, genome in in_scope_classes:
+        mech = write_full_mechanism(
+            f'mat_{cls.lower()}',
+            kinetics=CandidateKinetics(
+                methane_activation_eV=0.75,
+                genome=genome,
+                material_class=cls,
+            ),
+            output_dir=tmp_path,
+        )
+        cfg_base = dict(
+            catalyst_name=f'mat_{cls.lower()}',
+            material_class=cls,
+            mechanism_file=str(mech),
+            T_inlet_K=1100.0,
+            P_inlet_Pa=101325.0,
+        )
+        res_pfr = simulate_pfr(ReactorConfig(**cfg_base, reactor_type='PFR'))
+        res_pbr = simulate_pbr(ReactorConfig(**cfg_base, reactor_type='PBR'))
+        res_fb = simulate_fluidized_bed(
+            ReactorConfig(**cfg_base, reactor_type='Fluidized', fluidized_mode='circulating')
+        )
+
+        for label, res in (('PFR', res_pfr), ('PBR', res_pbr), ('Fluidized', res_fb)):
+            # PBR Ergun pressure drop lowers exit P and shifts Le Chatelier equilibrium upward;
+            # gas-phase C2 byproducts also add ~0.5% above pure CH4 -> C(gr) + 2 H2 equilibrium.
+            p_exit = (
+                max(101325.0 - float(res.get('ergun_delta_p_bar', 0.0)) * 1e5, 10000.0)
+                if label == 'PBR'
+                else 101325.0
+            )
+            x_eq_local = equilibrium_ch4_conversion_tp(1100.0, p_exit, 1.0)
+            assert 0.0 < res['CH4_conversion'] <= max(x_eq_1100, x_eq_local) + 0.015, (
+                cls, label, res['CH4_conversion'], x_eq_local
+            )
+            assert res['H2_selectivity'] >= 0.90, (cls, label, res['H2_selectivity'])
+
+        assert res_pbr['ergun_delta_p_bar'] > 0.0, cls
+        assert res_fb['kunii_levenspiel_coupled_CH4_conversion'] > res_fb['CH4_conversion'], cls
+        pbr_conv_by_class[cls] = float(res_pbr['CH4_conversion'])
+
+    # Lower active-site density classes (CLASS_SITE_UTILIZATION_FACTOR) produce monotonically
+    # lower conversion at identical intrinsic E_act = 0.75 eV
+    ordered_by_utilization = ('SolidCatalyst', 'MAXPhase', 'Spinel', 'DAC', 'SAC', 'MetalFreeCarbon')
+    for hi, lo in zip(ordered_by_utilization, ordered_by_utilization[1:]):
+        assert CLASS_SITE_UTILIZATION_FACTOR[hi] > CLASS_SITE_UTILIZATION_FACTOR[lo]
+        assert pbr_conv_by_class[hi] > pbr_conv_by_class[lo], (hi, lo, pbr_conv_by_class)
+
+
+def test_mmbcr_molten_alloy_catalog_and_solid_exclusion(tmp_path: Path) -> None:
+    """Verify MMBCR activity ordering across molten alloys and exclusion of solid catalyst classes.
+
+    References:
+        - Upham, D. C. et al. Science 2017, 358, 917-921 (Ni-Bi molten metal CH4 pyrolysis).
+          https://doi.org/10.1126/science.aao5023
+        - Palmer, C. et al. ACS Catal. 2019, 9, 8337-8345 (Cu-Bi molten alloy catalysis).
+          https://doi.org/10.1021/acscatal.9b01833
+        - Chen, L. et al. Science 2023, 381, 857-861 (ternary NiMo-Bi liquid alloy).
+          https://doi.org/10.1126/science.adh8872
+        - Le, B. T. et al. AIChE J. 2024 (1-D MMBCR bubble-column model).
+          https://doi.org/10.1002/aic.18540
+    """
+    pytest.importorskip('cantera')
+    from pipeline.reactors.mechanisms import write_full_mechanism
+    from pipeline.reactors.models import simulate_mmbcr
+    from pipeline.reactors.modes import reactor_applicability
+    from pipeline.reactors.reactor_core import ReactorConfig
+
+    molten_benchmarks = [
+        ('nimo_bi_proxy', 0.50),
+        ('bi_ni_upham', 0.55),
+        ('cu_bi_palmer', 0.70),
+        ('sn_low_activity', 1.10),
+    ]
+    conversions: list[float] = []
+    for name, e_act in molten_benchmarks:
+        mech = write_full_mechanism(name, E_act_CH4=e_act, output_dir=tmp_path)
+        res = simulate_mmbcr(
+            ReactorConfig(
+                reactor_type='MMBCR',
+                catalyst_name=name,
+                material_class='MoltenMetal',
+                mechanism_file=str(mech),
+                T_inlet_K=1273.15,
+                catalyst_E_act_eV=e_act,
+            )
+        )
+        assert res['H2_selectivity'] >= 0.94, (name, res['H2_selectivity'])
+        conversions.append(float(res['CH4_conversion']))
+
+    assert conversions[0] > conversions[1] > conversions[2] > conversions[3] > 0.0
+
+    for solid_cls in ('SolidCatalyst', 'HEA', 'SAC', 'DAC', 'Spinel', 'MetalFreeCarbon'):
+        ok, _ = reactor_applicability('MMBCR', solid_cls)
+        assert not ok, solid_cls
+
+
+def test_ntec_and_electrochemical_across_all_catalyst_classes() -> None:
+    """Verify NTEC (473 K) and Electrochemical (353 K aqueous, 823 K molten) across catalyst barrier bands.
+
+    References:
+        - Alves, L. et al. Renew. Sustain. Energy Rev. 2021, 137, 110465 (non-thermal/electrochemical).
+          https://doi.org/10.1016/j.rser.2020.110465
+        - Sánchez-Bastardo, N.; Schlögl, R.; Ruland, H. Ind. Eng. Chem. Res. 2021, 60, 11855-11881.
+          https://doi.org/10.1021/acs.iecr.1c01679
+    """
+    from pipeline.electrochemistry.native_models import (
+        coupled_electrochemical_operating_point,
+        coupled_ntec_operating_point,
+    )
+    from pipeline.reactors.modes import reactor_applicability
+
+    representative_e_act = [
+        ('SAC', 0.45),
+        ('HEA', 0.55),
+        ('SAA', 0.65),
+        ('SolidCatalyst', 0.75),
+        ('Spinel', 0.85),
+        ('MetalFreeCarbon', 1.05),
+    ]
+    ntec_x: list[float] = []
+    ec_molten_j: list[float] = []
+    ec_aq_j: list[float] = []
+
+    for cls, e_act in representative_e_act:
+        assert reactor_applicability('NTEC', cls) == (True, None)
+        assert reactor_applicability('Electrochemical', cls) == (True, None)
+
+        ntec_res = coupled_ntec_operating_point(
+            {'catalyst_E_act_eV': e_act, 'T_K': 473.15, 'P_Pa': 506625.0, 'shear_rate_s': 1200.0}
+        )
+        ec_molten = coupled_electrochemical_operating_point(
+            {'catalyst_E_act_eV': e_act, 'T_K': 823.15, 'P_Pa': 506625.0, 'applied_potential_V': 0.65}
+        )
+        ec_aq = coupled_electrochemical_operating_point(
+            {'catalyst_E_act_eV': e_act, 'T_K': 353.15, 'P_Pa': 253312.5, 'applied_potential_V': 0.85}
+        )
+
+        assert ntec_res['detachment_regime'] == 'detaching'
+        assert 0.0 < float(ntec_res['CH4_conversion']) <= 1.0
+        assert float(ec_molten['current_density_A_cm2']) > 0.0
+        assert float(ec_aq['current_density_A_cm2']) > 0.0
+
+        ntec_x.append(float(ntec_res['CH4_conversion']))
+        ec_molten_j.append(float(ec_molten['current_density_A_cm2']))
+        ec_aq_j.append(float(ec_aq['current_density_A_cm2']))
+
+    # Lower activation barrier monotonically improves NTEC and Electrochemical performance
+    assert all(a >= b for a, b in zip(ntec_x, ntec_x[1:])) and ntec_x[0] > ntec_x[-1]
+    assert all(a >= b for a, b in zip(ec_molten_j, ec_molten_j[1:])) and ec_molten_j[0] > ec_molten_j[-1]
+    assert all(a >= b for a, b in zip(ec_aq_j, ec_aq_j[1:])) and ec_aq_j[0] > ec_aq_j[-1]
