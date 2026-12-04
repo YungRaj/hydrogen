@@ -331,7 +331,12 @@ def _run_pbr_pass(
 
         setattr(gas, 'TP', (t_local, p_local))
         advance_reactor_stage(
-            gas, surf, stage_gas_vol, stage_eff_area, tau_stage
+            gas,
+            surf,
+            stage_gas_vol,
+            stage_eff_area,
+            tau_stage,
+            energy_enabled=not config.isothermal,
         )
         clamp_gas_to_equilibrium(
             gas, feed_initial, ar_initial, feed_species=feed_species
@@ -654,7 +659,11 @@ def simulate_pbr(
                 mole_fraction_drop(gas, feed_initial, feed_species=feed_species)
             ),
             'conversion_basis': 'argon_tracer',
-            'thermal_mode': 'isothermal_energy_disabled',
+            'thermal_mode': (
+                'isothermal_energy_disabled'
+                if config.isothermal
+                else 'adiabatic_coupled_energy'
+            ),
             'surface_area_basis': (
                 'overall_pellet_effectiveness_times_sv_per_bed_volume_times_bed_volume'
             ),

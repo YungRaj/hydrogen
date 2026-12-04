@@ -173,6 +173,7 @@ def generate_catalyst_ts_fcidump(
     output_dir: str | Path | None = None,
     active_electrons: int = 4,
     active_orbitals: int = 4,
+    seniority_zero_projection: bool = True,
 ) -> dict[str, object]:
     """Generate a catalyst-embedded multi-reference CASSCF/CASCI FCIDUMP for a transition state.
 
@@ -189,6 +190,8 @@ def generate_catalyst_ts_fcidump(
         output_dir: Directory where `geometry.xyz`, `FCIDUMP`, and `FCIDUMP.json` are written.
         active_electrons: Number of active electrons in the CAS space (default 4).
         active_orbitals: Number of spatial orbitals in the CAS space (default 4 -> 8 qubits).
+        seniority_zero_projection: Whether to project `FCIDUMP` to the seniority-zero
+            paired subspace when ``active_orbitals >= 4`` (default ``True``).
 
     Returns:
         Dictionary summarizing the generated FCIDUMP and multi-reference diagnostics.
@@ -396,7 +399,7 @@ def generate_catalyst_ts_fcidump(
     h1eff, ecore = mc_ts.get_h1eff()
     h2eff = mc_ts.get_h2eff()
     h2_full = ao2mo.restore(1, h2eff, active_orbitals)
-    if active_orbitals >= 4:
+    if seniority_zero_projection and active_orbitals >= 4:
         # Seniority-zero twin-pair active-space projection in natural orbital basis
         # Shifting h1[p,p] += 0.5*delta and h2[p,p,p,p] -= delta adds (delta/2)*(n_pa - n_pb)^2,
         # which is identically 0 on all seniority-zero doubly-occupied states while lifting open-shell contaminants.
@@ -462,6 +465,7 @@ def generate_catalyst_ts_fcidump(
         'multiplicity': 1,
         'frozen_orbitals': list(range(n_core)),
         'integral_source': 'pyscf_casscf_active_space',
+        'seniority_zero_projected': bool(seniority_zero_projection and active_orbitals >= 4),
         'fermion_to_qubit_mapping': 'Jordan-Wigner',
         'fcidump_sha256': _sha256(fcidump_path),
         'catalyst_motif': motif_label,

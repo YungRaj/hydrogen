@@ -396,14 +396,48 @@ def run_cathode_screening(workers_per_gpu: int = 2) -> 'pd.DataFrame':
         save_screening_db(df, "cathode_screening.csv", subdir="fuel_cell")
         return df
 
-    results = []
-    for i, candidate in enumerate(candidates):
-        result = screen_orr_candidate(candidate, calc, e_h2o, e_h2)
-        results.append(result)
+    results: list[dict[str, Any]] = []
+    n_workers = max(1, int(workers_per_gpu))
+    if n_workers > 1 and len(candidates) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
 
-        if (i + 1) % 20 == 0:
-            n_valid = sum(1 for r in results if r.get('valid'))
-            logger.info(f"  Progress: {i+1}/{len(candidates)} ({n_valid} valid)")
+        worker_local = threading.local()
+        worker_lock = threading.Lock()
+        first_claimed = False
+
+        def _get_worker_calc():
+            nonlocal first_claimed
+            c = getattr(worker_local, 'calc', None)
+            if c is not None:
+                return c
+            with worker_lock:
+                if not first_claimed:
+                    first_claimed = True
+                    worker_local.calc = calc
+                    return calc
+            worker_local.calc = get_ocp_calculator(
+                model_name='esen-sm-conserving-all-oc25', device=device
+            )
+            return worker_local.calc
+
+        def _eval_one(cand):
+            return screen_orr_candidate(cand, _get_worker_calc(), e_h2o, e_h2)
+
+        with ThreadPoolExecutor(max_workers=min(n_workers, len(candidates))) as pool:
+            for i, res in enumerate(pool.map(_eval_one, candidates)):
+                results.append(res)
+                if (i + 1) % 20 == 0:
+                    n_valid = sum(1 for r in results if r.get('valid'))
+                    logger.info(f"  Progress: {i+1}/{len(candidates)} ({n_valid} valid)")
+    else:
+        for i, candidate in enumerate(candidates):
+            result = screen_orr_candidate(candidate, calc, e_h2o, e_h2)
+            results.append(result)
+
+            if (i + 1) % 20 == 0:
+                n_valid = sum(1 for r in results if r.get('valid'))
+                logger.info(f"  Progress: {i+1}/{len(candidates)} ({n_valid} valid)")
 
     df = pd.DataFrame(results)
     path = save_screening_db(df, "cathode_screening.csv", subdir="fuel_cell")

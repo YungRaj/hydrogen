@@ -1009,8 +1009,10 @@ def advance_reactor_stage(
     volume_m3: float,
     surface_area_m2: float,
     dt: float,
+    *,
+    energy_enabled: bool = False,
 ) -> None:
-    """Advance an isothermal gas+surface stage, falling back to substepped tight tolerances on stiff CVODES failure.
+    """Advance a gas+surface stage, falling back to substepped tight tolerances on stiff CVODES failure.
 
     Args:
         gas: Cantera gas phase modified in place.
@@ -1018,6 +1020,8 @@ def advance_reactor_stage(
         volume_m3: Stage gas volume in m³.
         surface_area_m2: Stage catalytic surface area in m².
         dt: Stage residence time in seconds.
+        energy_enabled: Enable coupled Cantera energy balance (adiabatic) when ``True``;
+            hold isothermal at inlet ``T`` when ``False``.
     """
     if ct is None:
         raise RuntimeError('Cantera is not installed; cannot advance reactor stage')
@@ -1035,7 +1039,8 @@ def advance_reactor_stage(
         except TypeError:
             reactor = ideal_gas_reactor_cls(gas)
         reactor.volume = volume_m3
-        _disable_reactor_energy(reactor)
+        if not energy_enabled:
+            _disable_reactor_energy(reactor)
         if surf is not None:
             try:
                 reactor_surface_cls(surf, reactor, A=surface_area_m2, clone=False)

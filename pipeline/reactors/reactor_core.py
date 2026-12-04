@@ -177,6 +177,7 @@ class ReactorConfig:
     circulating_carbon_removal_rate_1_s: float = 0.5
     co2_permitted: bool = False
     gas_only: bool = False
+    isothermal: bool = True
     feedstock: str = 'CH4'
 
 

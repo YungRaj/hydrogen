@@ -56,6 +56,7 @@ def _integrate_fluidized_pass(
     feed_initial: float = 0.95,
     ar_initial: float = 0.05,
     feed_species: str = 'CH4',
+    energy_enabled: bool = False,
 ) -> float:
     """Advance emulsion residence with C_s removal *during* integrate (Muradov 2005; Parkinson 2019).
 
@@ -74,7 +75,12 @@ def _integrate_fluidized_pass(
     dt = tau / n
     for _ in range(n):
         advance_reactor_stage(
-            gas, surf, FLUIDIZED_EMULSION_VOIDAGE, sv_ratio, dt
+            gas,
+            surf,
+            FLUIDIZED_EMULSION_VOIDAGE,
+            sv_ratio,
+            dt,
+            energy_enabled=energy_enabled,
         )
         clamp_gas_to_equilibrium(
             gas, feed_initial, ar_initial, feed_species=feed_species
@@ -184,6 +190,7 @@ def simulate_fluidized_bed(
         feed_initial,
         ar_initial,
         feed_species=feed_species,
+        energy_enabled=not config.isothermal,
     )
     last_pass_removed = carbon_removed
 
@@ -218,6 +225,7 @@ def simulate_fluidized_bed(
                 feed_initial,
                 ar_initial,
                 feed_species=feed_species,
+                energy_enabled=not config.isothermal,
             )
             carbon_removed += last_pass_removed
             theta = surface_coverage(surf, 'C_s')
@@ -337,7 +345,11 @@ def simulate_fluidized_bed(
             gas, feed_initial, feed_species=feed_species
         ),
         'conversion_basis': 'argon_tracer',
-        'thermal_mode': 'isothermal_energy_disabled',
+        'thermal_mode': (
+            'isothermal_energy_disabled'
+            if config.isothermal
+            else 'adiabatic_coupled_energy'
+        ),
         'exit_x_H2': float(x_h2),
         'exit_T_K': float(gas.T),
         'exit_theta_C': exit_theta_c,

@@ -97,6 +97,7 @@ class PEMFCConfig:
     hydrogen_purity: float = 0.99997
     co_ppm: float = 0.0
     sulfur_ppb: float = 0.0
+    h2_crossover_current_A_cm2: float = 0.002
     voltage_degradation_uV_h: float | None = None
 
     # GDL properties
@@ -415,16 +416,25 @@ def simulate_pemfc(config: PEMFCConfig) -> PEMFCResult:
     # Limiting current
     j_L = compute_limiting_current(config)
 
-    # Current density sweep
+    # Current density sweep with H2 crossover and electro-osmotic / ORR-product hydration
+    j_cross = max(float(config.h2_crossover_current_A_cm2), 0.0)
     j_upper = min(config.i_max_A_cm2, j_L * 0.98)
     j_array = np.linspace(0.001, j_upper, config.n_points)
     V_array = np.zeros_like(j_array)
     P_array = np.zeros_like(j_array)
 
     for i, j in enumerate(j_array):
-        eta_cathode = cathode_activation_loss(j, j0_cathode, tafel_slope)
+        # Electro-osmotic drag + ORR product water shifts effective RH at higher j
+        rh_drag_shift = 0.04 * j * (config.membrane_thickness_m / 50e-6)
+        rh_c_eff = min(max(config.RH_cathode + rh_drag_shift, 0.05), 1.0)
+        rh_a_eff = min(max(config.RH_anode - 0.25 * rh_drag_shift, 0.05), 1.0)
+        cond_mult_j = springer_conductivity_multiplier(config.T_K, rh_a_eff, rh_c_eff)
+        eff_cond_j = max(config.membrane_conductivity_S_m * cond_mult_j, 1e-4)
+        R_total_j = (config.membrane_thickness_m / eff_cond_j * 1e4) + R_electronic + R_contact
+
+        eta_cathode = cathode_activation_loss(j + j_cross, j0_cathode, tafel_slope)
         eta_anode = anode_activation_loss(j, j0_anode, config.T_K)
-        eta_ohmic = ohmic_loss(j, R_total)
+        eta_ohmic = ohmic_loss(j, R_total_j)
         eta_mt = mass_transport_loss(j, j_L, config.T_K)
 
         V = OCV_wet - eta_cathode - eta_anode - eta_ohmic - eta_mt

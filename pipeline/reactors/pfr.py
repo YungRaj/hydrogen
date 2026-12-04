@@ -54,6 +54,7 @@ def _run_pfr_pass(
     stage_surface_area: float,
     tau_stage: float,
     feed_species: str = 'CH4',
+    energy_enabled: bool = False,
 ) -> tuple[list[float], list[float], list[float], npt.NDArray[np.float64] | None, float]:
     """Advance one full Lagrangian PFR pass across all axial stages without nonlocal state."""
     conversion_profile: list[float] = [0.0]
@@ -67,7 +68,12 @@ def _run_pfr_pass(
     pass_produce_time_s = 0.0
     for _ in range(n_stages):
         advance_reactor_stage(
-            gas, surf, stage_gas_volume, stage_surface_area, tau_stage
+            gas,
+            surf,
+            stage_gas_volume,
+            stage_surface_area,
+            tau_stage,
+            energy_enabled=energy_enabled,
         )
         clamp_gas_to_equilibrium(
             gas, feed_initial, ar_initial, feed_species=feed_species
@@ -177,6 +183,7 @@ def simulate_pfr(
         stage_surface_area=stage_surface_area,
         tau_stage=tau_stage,
         feed_species=feed_species,
+        energy_enabled=not config.isothermal,
     )
     produce_time_s += pass_dt
     per_cycle_conversion.append(conversion_profile[-1])
@@ -302,7 +309,11 @@ def simulate_pfr(
             gas, feed_initial, feed_species=feed_species
         ),
         'conversion_basis': 'argon_tracer',
-        'thermal_mode': 'isothermal_energy_disabled',
+        'thermal_mode': (
+            'isothermal_energy_disabled'
+            if config.isothermal
+            else 'adiabatic_coupled_energy'
+        ),
         'surface_area_basis': 'sv_per_bed_volume_times_bed_volume',
         'stage_surface_area_m2': float(stage_surface_area),
         'stage_gas_volume_m3': float(stage_gas_volume),
